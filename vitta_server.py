@@ -3,14 +3,17 @@
 # streaming des fichiers HTML depuis la carte (economie RAM).
 
 import socket
+import select
 import ujson
 import os
 import gc
+import utime
 
 
 class SERVER:
 
     TAILLE_REQUETE_MAX = 4096
+    DELAI_RECEPTION_MS = 1500
 
     def __init__(self):
         self.sta = None
@@ -64,7 +67,9 @@ class SERVER:
                 pass
             self.socketServer.bind((ip, port))
             self.socketServer.listen(backlog)
-            self.socketServer.settimeout(0.05)
+            self.socketServer.setblocking(False)
+            self.poll_serveur = select.poll()
+            self.poll_serveur.register(self.socketServer, select.POLLIN)
             print("Serveur HTTP demarre sur", ip, port)
             return True
         except Exception as e:
@@ -111,9 +116,15 @@ class SERVER:
             return True
 
         try:
-            client, address = self.socketServer.accept()
-        except OSError:
+            evenements = self.poll_serveur.poll(0)
+        except Exception:
             return False
+
+        if not evenements:
+            return False
+
+        try:
+            client, address = self.socketServer.accept()
         except Exception as e:
             print("Erreur accept :", e)
             return False
@@ -121,15 +132,41 @@ class SERVER:
         self.client = client
         self.client_ip = address[0]
 
+        poll_client = select.poll()
+        poll_client.register(client, select.POLLIN)
+        debut = utime.ticks_ms()
+
         try:
-            client.settimeout(0.5)
+
+            client.setblocking(False)
 
             data = bytearray()
+
             while b"\r\n\r\n" not in data:
-                part = client.recv(512)
+
+                reste = self.DELAI_RECEPTION_MS - utime.ticks_diff(
+                    utime.ticks_ms(),
+                    debut
+                )
+
+                if reste <= 0:
+                    break
+
+                attente = reste if reste < 50 else 50
+
+                if not poll_client.poll(attente):
+                    continue
+
+                try:
+                    part = client.recv(512)
+                except OSError:
+                    break
+
                 if not part:
                     break
+
                 data.extend(part)
+
                 if len(data) >= self.TAILLE_REQUETE_MAX:
                     break
 
@@ -160,9 +197,28 @@ class SERVER:
                 longueur = self.TAILLE_REQUETE_MAX
 
             while len(corps) < longueur:
-                part = client.recv(512)
+
+                reste = self.DELAI_RECEPTION_MS - utime.ticks_diff(
+                    utime.ticks_ms(),
+                    debut
+                )
+
+                if reste <= 0:
+                    break
+
+                attente = reste if reste < 50 else 50
+
+                if not poll_client.poll(attente):
+                    continue
+
+                try:
+                    part = client.recv(512)
+                except OSError:
+                    break
+
                 if not part:
                     break
+
                 corps += part
 
             if longueur:
