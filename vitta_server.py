@@ -10,6 +10,11 @@ import gc
 import utime
 
 
+# Messages console : DOIT rester False en usage autonome.
+# Sur ESP32-S2, un print() sans console attachee bloque tout le programme.
+DEBUG = False
+
+
 class SERVER:
 
     TAILLE_REQUETE_MAX = 4096
@@ -85,7 +90,8 @@ class SERVER:
             print("Serveur HTTP demarre sur", ip, port)
             return True
         except Exception as e:
-            print("Erreur demarrage serveur :", e)
+            if DEBUG:
+                print("Erreur demarrage serveur :", e)
             self.cleanup()
             return False
 
@@ -138,7 +144,8 @@ class SERVER:
         try:
             client, address = self.socketServer.accept()
         except Exception as e:
-            print("Erreur accept :", e)
+            if DEBUG:
+                print("Erreur accept :", e)
             return False
 
         self.client = client
@@ -252,7 +259,8 @@ class SERVER:
             return True
 
         except Exception as e:
-            print("Erreur reception client :", e)
+            if DEBUG:
+                print("Erreur reception client :", e)
             self.closeClient(True)
             return False
 
@@ -279,10 +287,12 @@ class SERVER:
             if ok and body:
                 ok = self._envoyer_tout(body)
             if not ok:
-                print("Erreur envoi HTTP : timeout")
+                if DEBUG:
+                    print("Erreur envoi HTTP : timeout")
             return ok
         except Exception as e:
-            print("Erreur envoi HTTP :", e)
+            if DEBUG:
+                print("Erreur envoi HTTP :", e)
             return False
 
     def _envoyer_tout(self, donnees, delai_ms=3000):
@@ -323,7 +333,8 @@ class SERVER:
                 status
             )
         except Exception as e:
-            print("Erreur envoi JSON :", e)
+            if DEBUG:
+                print("Erreur envoi JSON :", e)
             return False
 
     def send_html(self, page, status="200 OK"):
@@ -351,10 +362,12 @@ class SERVER:
                 "\r\n"
             ).encode("utf-8")
             if not self._envoyer_tout(entete):
-                print("Erreur envoi fichier : timeout")
+                if DEBUG:
+                    print("Erreur envoi fichier : timeout")
                 return False
         except Exception as e:
-            print("Erreur envoi fichier :", e)
+            if DEBUG:
+                print("Erreur envoi fichier :", e)
             return False
 
         try:

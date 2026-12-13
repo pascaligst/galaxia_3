@@ -14,6 +14,10 @@ CODE_PROF = "2468"
 # Mettre False pour tester le serveur sans piloter le bandeau
 BANDEAU_ACTIF = True
 
+# Messages console : DOIT rester False en usage autonome.
+# Sur ESP32-S2, un print() sans console attachee bloque tout le programme.
+DEBUG = False
+
 if BANDEAU_ACTIF:
     bandeau = neopixel.NeoPixel(Pin(2, Pin.OUT), NB_LED)
 else:
@@ -121,12 +125,15 @@ def actualiser_bandeau():
                 bandeau[i] = (led_r[i], led_g[i], led_b[i])
             else:
                 bandeau[i] = (0, 0, 0)
-    print("B+")
+    if DEBUG:
+        print("B+")
     try:
         bandeau.write()
     except Exception as e:
-        print("Erreur bandeau :", e)
-    print("B-")
+        if DEBUG:
+            print("Erreur bandeau :", e)
+    if DEBUG:
+        print("B-")
 
 
 def nombre_leds_poste(poste):

@@ -22,12 +22,19 @@ import gc
 from vitta_server import SERVER
 from classe import *
 
+DEBUG = False
+
 wdt = None
+
+
+def log(*args):
+    if DEBUG:
+        log(*args)
 
 
 def nourrir_watchdog():
     global wdt
-    if wdt is not None:
+    if wdt:
         try:
             wdt.feed()
         except Exception:
@@ -98,7 +105,7 @@ def enregistrer_configuration_wifi(ssid, password):
             ujson.dump({"ssid": ssid, "password": password}, fichier)
         return True
     except Exception as e:
-        print("Enregistrement Wi-Fi impossible :", e)
+        log("Enregistrement Wi-Fi impossible :", e)
         return False
 
 
@@ -109,7 +116,7 @@ def connecter_wifi(ssid=None, password=None):
             return False
         ssid = wifi_config["ssid"]
         password = wifi_config["password"]
-    print("Connexion au Wi-Fi :", ssid)
+    log("Connexion au Wi-Fi :", ssid)
     try:
         if ap is not None:
             ap.active(False)
@@ -134,21 +141,21 @@ def connecter_wifi(ssid=None, password=None):
         if sta.isconnected():
             adresse_ip = sta.ifconfig()[0]
             mode_reseau = "STA"
-            print("WiFi connecte. Adresse IP :", adresse_ip)
+            log("WiFi connecte. Adresse IP :", adresse_ip)
             return True
-        print("Connexion Wi-Fi impossible.")
+        log("Connexion Wi-Fi impossible.")
         try:
             sta.active(False)
         except Exception:
             pass
     except Exception as e:
-        print("Erreur Wi-Fi :", e)
+        log("Erreur Wi-Fi :", e)
     return False
 
 
 def demarrer_point_acces():
     global ap, adresse_ip, mode_reseau
-    print("Activation du point d'acces de configuration.")
+    log("Activation du point d'acces de configuration.")
     try:
         if sta is not None:
             sta.active(False)
@@ -171,10 +178,10 @@ def demarrer_point_acces():
         except Exception:
             adresse_ip = "192.168.4.1"
     except Exception as e:
-        print("Erreur point d'acces :", e)
+        log("Erreur point d'acces :", e)
         adresse_ip = "192.168.4.1"
     mode_reseau = "AP"
-    print("POINT D'ACCES ACTIF :", SSID_AP, "a", adresse_ip)
+    log("POINT D'ACCES ACTIF :", SSID_AP, "a", adresse_ip)
 
 
 def initialiser_reseau():
@@ -182,7 +189,7 @@ def initialiser_reseau():
     if wifi_config is not None:
         if connecter_wifi():
             return
-        print("Connexion impossible, retour au mode configuration.")
+        log("Connexion impossible, retour au mode configuration.")
     demarrer_point_acces()
 
 
@@ -201,7 +208,7 @@ def surveiller_wifi():
     if utime.ticks_diff(utime.ticks_ms(), prochaine_reconnexion) < 10000:
         return
     prochaine_reconnexion = utime.ticks_ms()
-    print("Wi-Fi deconnecte, reconnexion...")
+    log("Wi-Fi deconnecte, reconnexion...")
     if connecter_wifi():
         server.start(sta=sta, ip="0.0.0.0", port=PORT)
     else:
@@ -209,10 +216,11 @@ def surveiller_wifi():
 
 
 def afficher_erreur(e):
-    try:
-        sys.print_exception(e)
-    except Exception:
-        print("Erreur :", e)
+    if DEBUG:
+        try:
+            sys.print_exception(e)
+        except Exception:
+            log("Erreur :", e)
 
 
 def redemarrer():
@@ -328,13 +336,7 @@ actualiser_bandeau()
 initialiser_reseau()
 server.start(sta=sta, ip="0.0.0.0", port=PORT)
 reinitialiser_affichage()
-print("Serveur Web pret : http://" + adresse_ip)
-
-try:
-    wdt = machine.WDT(timeout=6000)
-    wdt.feed()
-except Exception:
-    wdt = None
+log("Serveur Web pret : http://" + adresse_ip)
 
 try:
     led.set_colors(255, 153, 255)
@@ -349,15 +351,22 @@ while True:
     try:
         nourrir_watchdog()
 
+        if wdt is None and utime.ticks_diff(utime.ticks_ms(), demarrage) > 20000:
+            try:
+                wdt = machine.WDT(timeout=6000)
+                wdt.feed()
+            except Exception:
+                wdt = False
+
         if server.receive_request():
-            print("R", server.path[:40])
+            log("R", server.path[:40])
             traiter_requete()
-            print("T")
+            log("T")
             server.attendre_fermeture()
             gc.collect()
 
         if utime.ticks_diff(utime.ticks_ms(), dernier_diagnostic) > 30000:
-            print(
+            log(
                 "ETAT BOOT:" + str(nombre_demarrages)
                 + " T:" + str(utime.ticks_diff(utime.ticks_ms(), demarrage) // 1000)
                 + "s RAM:" + str(gc.mem_free())
@@ -365,7 +374,7 @@ while True:
             dernier_diagnostic = utime.ticks_ms()
             try:
                 if gc.mem_free() < 4000:
-                    print("RAM critique, redemarrage de securite")
+                    log("RAM critique, redemarrage de securite")
                     utime.sleep_ms(300)
                     machine.reset()
             except Exception:
