@@ -25,6 +25,8 @@ from classe import *
 
 DEBUG = False
 
+reseau_wifi_vu = None
+
 motif_redemarrage = ""
 try:
     os.stat("redemarrage_oom.txt")
@@ -56,6 +58,7 @@ except Exception:
 gc.collect()
 
 SSID_AP = "GALAXIA-Config"
+PASSWORD_AP = "12345678"
 PORT = 80
 FICHIER_WIFI = "wifi.json"
 FICHIER_HTML_ELEVE = "student.html"
@@ -131,6 +134,17 @@ def connecter_wifi(ssid=None, password=None):
     try:
         sta = network.WLAN(network.STA_IF)
         sta.active(True)
+        global reseau_wifi_vu
+        try:
+            for reseau in sta.scan():
+                nom = reseau[0]
+                if isinstance(nom, bytes):
+                    nom = nom.decode()
+                if nom == ssid:
+                    reseau_wifi_vu = "canal " + str(reseau[2])
+                    break
+        except Exception:
+            reseau_wifi_vu = None
         if sta.isconnected():
             try:
                 sta.disconnect()
@@ -168,16 +182,22 @@ def demarrer_point_acces():
         pass
     try:
         ap = network.WLAN(network.AP_IF)
-        try:
-            ap.active(False)
-            utime.sleep_ms(200)
-        except Exception:
-            pass
-        try:
-            ap.config(essid=SSID_AP)
-        except Exception:
-            pass
         ap.active(True)
+        utime.sleep_ms(200)
+        configure = False
+        securite = getattr(network, "AUTH_WPA2_PSK", 3)
+        for reglages in (
+            {"essid": SSID_AP, "password": PASSWORD_AP, "authmode": securite},
+            {"essid": SSID_AP, "password": PASSWORD_AP, "security": securite},
+            {"essid": SSID_AP, "password": PASSWORD_AP},
+            {"essid": SSID_AP},
+        ):
+            try:
+                ap.config(**reglages)
+                configure = True
+                break
+            except Exception:
+                pass
         utime.sleep_ms(1000)
         try:
             adresse_ip = ap.ifconfig()[0]
@@ -266,18 +286,19 @@ def afficher_etat():
             lignes.append(motif_redemarrage)
         afficher_ecran("GALAXIA", lignes)
     else:
-        lignes = ["SSID : " + SSID_AP, adresse_ip]
-        if wifi_config is None:
-            lignes.append("wifi.json ILLISIBLE")
+        if reseau_wifi_vu is None:
+            lignes = ["NON VU : " + str(wifi_config and wifi_config["ssid"])]
         else:
-            lignes.append("wifi.json lue ( ssid " + wifi_config["ssid"] + ")")
+            lignes = ["Vu : " + wifi_config["ssid"] + " " + reseau_wifi_vu]
+        lignes.append(adresse_ip)
         try:
             essid_reel = ap.config("essid")
-            if essid_reel and essid_reel != SSID_AP:
-                lignes.append("AP reel : " + essid_reel)
         except Exception:
-            pass
-        afficher_ecran("MODE AP", lignes)
+            essid_reel = None
+        lignes.append("AP : " + str(essid_reel or SSID_AP))
+        if wifi_config is None:
+            lignes.append("wifi.json ILLISIBLE")
+        afficher_ecran("MODE AP", lignes[:4])
 
 
 def traiter_requete():
