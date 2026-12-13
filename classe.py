@@ -110,10 +110,12 @@ def actualiser_bandeau():
                 bandeau[i] = (led_r[i], led_g[i], led_b[i])
             else:
                 bandeau[i] = (0, 0, 0)
+    print("B+")
     try:
         bandeau.write()
     except Exception as e:
         print("Erreur bandeau :", e)
+    print("B-")
 
 
 def nombre_leds_poste(poste):

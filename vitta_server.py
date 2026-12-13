@@ -13,7 +13,7 @@ import utime
 class SERVER:
 
     TAILLE_REQUETE_MAX = 4096
-    DELAI_RECEPTION_MS = 1500
+    DELAI_RECEPTION_MS = 700
 
     def __init__(self):
         self.sta = None
@@ -44,7 +44,7 @@ class SERVER:
         self.params = {}
         self.body = ""
 
-    def attendre_fermeture(self, delai_ms=300):
+    def attendre_fermeture(self, delai_ms=150):
         if self.client is None:
             return
         try:

@@ -330,7 +330,9 @@ dernier_diagnostic = utime.ticks_ms()
 while True:
     try:
         if server.receive_request():
+            print("R", server.path[:40])
             traiter_requete()
+            print("T")
             server.attendre_fermeture()
             gc.collect()
 
