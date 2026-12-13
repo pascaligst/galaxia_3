@@ -1,1115 +1,437 @@
-from machine import *
+# ============================================================
+# GALAXIA (VITTASCIENCE) - PILOTAGE DE 30 LED WS2812B
+# Portage du programme ESP32 (main_esp32.py + pages HTML)
+#
+# Fichiers sur la carte :
+#   main.py, vitta_server.py, classe.py
+#   student.html (/), teacher.html (/prof), wifi.html (/wifi)
+#
+# Wi-Fi : fichier wifi.json, sinon point d'acces
+# "GALAXIA-Config" (reseau ouvert) avec page de configuration /wifi.
+# API JSON : /api/claim, /api/state, /api/set, /api/leave,
+# /api/eleve/<action>, /api/teacher (code professeur 2468).
+# ============================================================
+
 from thingz import *
+import sys
+import machine
 import network
 import utime
-from vitta_server import SERVER
+import ujson
+import os
 import gc
-import esp
-import neopixel
+from vitta_server import SERVER
+from classe import *
+
+DEBUG = False
+
+reseau_wifi_vu = None
+
+motif_redemarrage = ""
+try:
+    os.stat("redemarrage_oom.txt")
+    motif_redemarrage = "RAM saturee"
+    os.remove("redemarrage_oom.txt")
+except OSError:
+    pass
+try:
+    if not motif_redemarrage:
+        motif = machine.reset_reason()
+        if motif == machine.WDT_RESET:
+            motif_redemarrage = "Gel (watchdog)"
+        elif hasattr(machine, "BROWNOUT_RESET") and motif == machine.BROWNOUT_RESET:
+            motif_redemarrage = "Chute tension (alim)"
+except Exception:
+    pass
 
 
-# --------------------------------
-# CONFIGURATION
-# --------------------------------
+def log(*args):
+    if DEBUG:
+        print(*args)
 
-SERVER_PORT = 80
+try:
+    import esp
+    esp.osdebug(None)
+except Exception:
+    pass
 
-SSID_WIFI = ''
-PASSWORD_WIFI = ''
-
-NP_LED_COUNT_2 = 30
-
-esp.osdebug(None)
 gc.collect()
 
-station = None
+SSID_AP = "GALAXIA-Config"
+PASSWORD_AP = "12345678"
+PORT = 80
+FICHIER_WIFI = "wifi.json"
+FICHIER_HTML_ELEVE = "student.html"
+FICHIER_HTML_PROF = "teacher.html"
+FICHIER_HTML_WIFI = "wifi.html"
+DELAI_CONNEXION_WIFI = 15
+
+wifi_config = None
+ap = None
+sta = None
+adresse_ip = "192.168.4.1"
+mode_reseau = "AP"
+
+demarrage = utime.ticks_ms()
+
+
+def compter_demarrage():
+    try:
+        with open("compteur_boot.txt", "r") as fichier:
+            n = int(fichier.read() or "0") + 1
+    except Exception:
+        n = 1
+    try:
+        with open("compteur_boot.txt", "w") as fichier:
+            fichier.write(str(n))
+    except Exception:
+        pass
+    return n
+
+
+nombre_demarrages = compter_demarrage()
+
 server = SERVER()
 
-# NeoPixel sur P2
-p2 = Pin(2, Pin.OUT)
-np_2 = neopixel.NeoPixel(p2, NP_LED_COUNT_2)
 
-# Valeurs des curseurs
-Num_LED = 14
-Val_Rouge = 0
-Val_Vert = 0
-Val_Bleu = 0
-
-# Etat du verrouillage
-Autorisation = 0
-ancienne_autorisation = 0
-led_autorisee = -1
-
-derniere_couleur_web = None
+def charger_configuration_wifi():
+    global wifi_config
+    wifi_config = None
+    try:
+        with open(FICHIER_WIFI, "r") as fichier:
+            donnees = ujson.load(fichier)
+            ssid = donnees.get("ssid", "")
+            password = donnees.get("password", "")
+            if ssid:
+                wifi_config = {"ssid": ssid, "password": password}
+    except Exception:
+        pass
 
 
-# --------------------------------
-# AFFICHAGE GALAXIA SANS CLIGNOTEMENT
-# --------------------------------
+def enregistrer_configuration_wifi(ssid, password):
+    try:
+        with open(FICHIER_WIFI, "w") as fichier:
+            ujson.dump({"ssid": ssid, "password": password}, fichier)
+        return True
+    except Exception as e:
+        log("Enregistrement Wi-Fi impossible :", e)
+        return False
+
+
+def connecter_wifi(ssid=None, password=None):
+    global sta, adresse_ip, mode_reseau
+    if ssid is None:
+        if wifi_config is None:
+            return False
+        ssid = wifi_config["ssid"]
+        password = wifi_config["password"]
+    log("Connexion au Wi-Fi :", ssid)
+    try:
+        if ap is not None:
+            ap.active(False)
+    except Exception:
+        pass
+    try:
+        sta = network.WLAN(network.STA_IF)
+        sta.active(True)
+        global reseau_wifi_vu
+        try:
+            for reseau in sta.scan():
+                nom = reseau[0]
+                if isinstance(nom, bytes):
+                    nom = nom.decode()
+                if nom == ssid:
+                    reseau_wifi_vu = "canal " + str(reseau[2])
+                    break
+        except Exception:
+            reseau_wifi_vu = None
+        if sta.isconnected():
+            try:
+                sta.disconnect()
+                utime.sleep_ms(500)
+            except Exception:
+                pass
+        sta.connect(ssid, password)
+        debut = utime.ticks_ms()
+        while not sta.isconnected():
+            if utime.ticks_diff(utime.ticks_ms(), debut) > DELAI_CONNEXION_WIFI * 1000:
+                break
+            utime.sleep_ms(300)
+        if sta.isconnected():
+            adresse_ip = sta.ifconfig()[0]
+            mode_reseau = "STA"
+            log("WiFi connecte. Adresse IP :", adresse_ip)
+            return True
+        log("Connexion Wi-Fi impossible.")
+        try:
+            sta.active(False)
+        except Exception:
+            pass
+    except Exception as e:
+        log("Erreur Wi-Fi :", e)
+    return False
+
+
+def demarrer_point_acces():
+    global ap, adresse_ip, mode_reseau
+    log("Activation du point d'acces de configuration.")
+    try:
+        if sta is not None:
+            sta.active(False)
+    except Exception:
+        pass
+    try:
+        ap = network.WLAN(network.AP_IF)
+        ap.active(True)
+        utime.sleep_ms(200)
+        configure = False
+        securite = getattr(network, "AUTH_WPA2_PSK", 3)
+        for reglages in (
+            {"essid": SSID_AP, "password": PASSWORD_AP, "authmode": securite},
+            {"essid": SSID_AP, "password": PASSWORD_AP, "security": securite},
+            {"essid": SSID_AP, "password": PASSWORD_AP},
+            {"essid": SSID_AP},
+        ):
+            try:
+                ap.config(**reglages)
+                configure = True
+                break
+            except Exception:
+                pass
+        utime.sleep_ms(1000)
+        try:
+            adresse_ip = ap.ifconfig()[0]
+        except Exception:
+            adresse_ip = "192.168.4.1"
+    except Exception as e:
+        log("Erreur point d'acces :", e)
+        adresse_ip = "192.168.4.1"
+    mode_reseau = "AP"
+    log("POINT D'ACCES ACTIF :", SSID_AP, "a", adresse_ip)
+
+
+def initialiser_reseau():
+    charger_configuration_wifi()
+    if wifi_config is not None:
+        if connecter_wifi():
+            return
+        log("Connexion impossible, retour au mode configuration.")
+    demarrer_point_acces()
+
+
+prochaine_reconnexion = 0
+
+
+def surveiller_wifi():
+    global prochaine_reconnexion
+    if mode_reseau != "STA":
+        return
+    try:
+        if sta is not None and sta.isconnected():
+            return
+    except Exception:
+        pass
+    if utime.ticks_diff(utime.ticks_ms(), prochaine_reconnexion) < 10000:
+        return
+    prochaine_reconnexion = utime.ticks_ms()
+    log("Wi-Fi deconnecte, reconnexion...")
+    if connecter_wifi():
+        server.start(sta=sta, ip="0.0.0.0", port=PORT)
+    else:
+        utime.sleep_ms(1000)
+
+
+def afficher_erreur(e):
+    if DEBUG:
+        try:
+            sys.print_exception(e)
+        except Exception:
+            log("Erreur :", e)
+
+
+def redemarrer():
+    utime.sleep_ms(500)
+    try:
+        machine.reset()
+    except Exception:
+        pass
+
 
 dernier_titre = None
 dernieres_lignes = None
 
 
 def reinitialiser_affichage():
-
     global dernier_titre, dernieres_lignes
-
     dernier_titre = None
     dernieres_lignes = None
 
 
 def afficher_ecran(titre, lignes):
     global dernier_titre, dernieres_lignes
-
     if titre == dernier_titre and lignes == dernieres_lignes:
         return
-
     dernier_titre = titre
     dernieres_lignes = lignes[:]
-
     display.raw.show()
     display.raw.print(0, 0, titre)
-
     for i, ligne in enumerate(lignes):
         display.raw.print(0, 25 + i * 18, ligne)
 
 
-
-# --------------------------------
-# AFFICHAGE PERMANENT DE L'IP
-# --------------------------------
-
-derniere_ip_affichee = None
-
-
-def afficher_ip_permanent():
-
-    global derniere_ip_affichee
-
-    if station is None or not station.isconnected():
-        return
-
-    try:
-        ip = station.ifconfig()[0]
-
-    except Exception:
-        return
-
-    if ip == derniere_ip_affichee:
-        return
-
-    derniere_ip_affichee = ip
-
-    reinitialiser_affichage()
-
-    afficher_ecran(
-        "GALAXIA",
-        [
-            "Adresse IP :",
-            ip,
-            "Web : port 80"
-        ]
-    )
-
-
-
-# --------------------------------
-# CONFIGURATION WIFI GALAXIA
-# --------------------------------
-
-CARACTERES_WIFI = (
-    "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
-    "abcdefghijklmnopqrstuvwxyz"
-    "0123456789"
-    "!@#$%&*()-_=+[]{};:,.?/ "
-)
-
-
-# --------------------------------
-# RECHERCHE DES RESEAUX WIFI
-# --------------------------------
-
-def rechercher_wifi():
-
-    wifi = network.WLAN(network.STA_IF)
-    wifi.active(True)
-
-    reinitialiser_affichage()
-
-    afficher_ecran(
-        "RECHERCHE WIFI",
-        ["Patientez..."]
-    )
-
-    utime.sleep_ms(500)
-
-    try:
-        resultats = wifi.scan()
-
-    except Exception as e:
-
-        print("Erreur scan WiFi :", e)
-        return []
-
-    reseaux = []
-
-    for resultat in resultats:
-
+def afficher_etat():
+    if mode_reseau == "STA":
+        lignes = ["Eleve / - Prof /prof", "IP : " + adresse_ip]
+        if motif_redemarrage:
+            lignes.append(motif_redemarrage)
+        afficher_ecran("GALAXIA", lignes)
+    else:
+        if reseau_wifi_vu is None:
+            lignes = ["NON VU : " + str(wifi_config and wifi_config["ssid"])]
+        else:
+            lignes = ["Vu : " + wifi_config["ssid"] + " " + reseau_wifi_vu]
+        lignes.append(adresse_ip)
         try:
-            nom = resultat[0].decode('utf-8')
-
-        except:
-            nom = str(resultat[0])
-
-        if nom and nom not in reseaux:
-            reseaux.append(nom)
-
-    reseaux.sort()
-
-    print("Reseaux detectes :", reseaux)
-
-    return reseaux
-
-
-# --------------------------------
-# SELECTION DU RESEAU WIFI
-# --------------------------------
-
-def choisir_reseau(reseaux):
-
-    reinitialiser_affichage()
-
-    if not reseaux:
-
-        afficher_ecran(
-            "WIFI",
-            [
-                "Aucun reseau",
-                "disponible",
-                "B : rescanner"
-            ]
-        )
-
-        while True:
-
-            if button_b.was_pressed():
-                return None
-
-            utime.sleep_ms(50)
-
-    selection = 0
-
-    while True:
-
-        debut = max(
-            0,
-            min(selection - 2, len(reseaux) - 5)
-        )
-
-        lignes = []
-
-        for i in range(
-            debut,
-            min(debut + 5, len(reseaux))
-        ):
-
-            prefixe = "> " if i == selection else "  "
-
-            lignes.append(
-                prefixe + reseaux[i]
-            )
-
-        lignes += [
-            "N/S : naviguer",
-            "A : valider"
-        ]
-
-        afficher_ecran(
-            "CHOISIR WIFI",
-            lignes
-        )
-
-        # Reseau precedent
-        if touch_n.was_touched():
-
-            selection = max(
-                0,
-                selection - 1
-            )
-
-        # Reseau suivant
-        if touch_s.was_touched():
-
-            selection = min(
-                len(reseaux) - 1,
-                selection + 1
-            )
-
-        # Validation
-        if button_a.was_pressed():
-
-            return reseaux[selection]
-
-        # Annulation
-        if button_b.was_pressed():
-
-            return None
-
-        utime.sleep_ms(50)
-
-
-# --------------------------------
-# SAISIE DU MOT DE PASSE
-# --------------------------------
-
-def saisir_mot_de_passe(ssid):
-
-    mot_de_passe = ""
-    index_caractere = 0
-
-    reinitialiser_affichage()
-
-    while True:
-
-        caractere = CARACTERES_WIFI[index_caractere]
-
-        masque = "*" * min(len(mot_de_passe), 16)
-
-        afficher_ecran(
-            "MOT DE PASSE",
-            [
-                ssid[:20],
-                masque,
-                "Caractere : " + caractere,
-                "N/S : choisir",
-                "E : ajouter",
-                "W : effacer",
-                "A : connecter",
-                "B : retour"
-            ]
-        )
-
-        # Caractere suivant
-        if touch_n.was_touched():
-
-            index_caractere = (
-                index_caractere + 1
-            ) % len(CARACTERES_WIFI)
-
-        # Caractere precedent
-        if touch_s.was_touched():
-
-            index_caractere = (
-                index_caractere - 1
-            ) % len(CARACTERES_WIFI)
-
-        # Ajouter le caractere
-        if touch_e.was_touched():
-
-            if len(mot_de_passe) < 63:
-
-                mot_de_passe += caractere
-
-        # Effacer le dernier caractere
-        if touch_w.was_touched():
-
-            mot_de_passe = mot_de_passe[:-1]
-
-        # Valider
-        if button_a.was_pressed():
-
-            return mot_de_passe
-
-        # Retour
-        if button_b.was_pressed():
-
-            return None
-
-        utime.sleep_ms(50)
-
-
-# --------------------------------
-# PROCEDURE COMPLETE WIFI
-# --------------------------------
-
-def configuration_wifi():
-
-    global SSID_WIFI
-    global PASSWORD_WIFI
-
-    while True:
-
-        reseaux = rechercher_wifi()
-
-        ssid = choisir_reseau(reseaux)
-
-        if ssid is None:
-            continue
-
-        # Verification si le reseau est ouvert
-        wifi = network.WLAN(network.STA_IF)
-
-        ouvert = False
-
-        for resultat in wifi.scan():
-
-            try:
-                nom = resultat[0].decode('utf-8')
-
-            except:
-                nom = str(resultat[0])
-
-            if nom == ssid:
-
-                ouvert = (resultat[4] == 0)
-                break
-
-        if ouvert:
-
-            password = ""
-
+            essid_reel = ap.config("essid")
+        except Exception:
+            essid_reel = None
+        lignes.append("AP : " + str(essid_reel or SSID_AP))
+        if wifi_config is None:
+            lignes.append("wifi.json ILLISIBLE")
+        afficher_ecran("MODE AP", lignes[:4])
+
+
+def traiter_requete():
+    chemin = server.path
+
+    if chemin == "/" or chemin == "/index.html":
+        server.envoyer_page(FICHIER_HTML_ELEVE, PAGE_ELEVE_SECOURS)
+
+    elif chemin == "/prof":
+        server.envoyer_page(FICHIER_HTML_PROF, PAGE_PROF_SECOURS)
+
+    elif chemin == "/wifi":
+        if server.method == "POST":
+            ssid = server.params.get("ssid", "").strip()
+            password = server.params.get("password", "")
+            if ssid:
+                enregistrer_configuration_wifi(ssid, password)
+                server.send_html(PAGE_CONFIRMATION_WIFI)
+                redemarrer()
+            else:
+                server.send_text("SSID obligatoire", "400 Bad Request")
         else:
+            server.envoyer_page(FICHIER_HTML_WIFI, PAGE_WIFI_SECOURS)
 
-            password = saisir_mot_de_passe(ssid)
+    elif chemin.startswith("/api/eleve/"):
+        payload, code = traiter_api_eleve(chemin[len("/api/eleve/"):], server.params)
+        server.send_json(payload, code)
 
-            if password is None:
-                continue
+    elif chemin == "/api/claim":
+        payload, code = traiter_api_eleve("claim", server.params)
+        server.send_json(payload, code)
 
-        reinitialiser_affichage()
+    elif chemin == "/api/state":
+        payload, code = traiter_api_eleve("state", server.params)
+        server.send_json(payload, code)
 
-        afficher_ecran(
-            "CONNEXION WIFI",
-            [
-                ssid,
-                "Patientez..."
-            ]
-        )
+    elif chemin == "/api/set":
+        payload, code = traiter_api_eleve("set", server.params)
+        server.send_json(payload, code)
 
-        if connect_station(
-            ssid=ssid,
-            password=password
-        ):
+    elif chemin == "/api/leave":
+        payload, code = traiter_api_eleve("leave", server.params)
+        server.send_json(payload, code)
 
-            SSID_WIFI = ssid
-            PASSWORD_WIFI = password
-
-            reinitialiser_affichage()
-
-            afficher_ecran(
-                "WIFI CONNECTE",
-                [
-                    ssid,
-                    station.ifconfig()[0],
-                    "Serveur Web..."
-                ]
-            )
-
-            utime.sleep_ms(1500)
-
-            return True
-
-        else:
-
-            reinitialiser_affichage()
-
-            afficher_ecran(
-                "ECHEC WIFI",
-                [
-                    ssid,
-                    "Verifier le",
-                    "mot de passe",
-                    "Nouvel essai"
-                ]
-            )
-
-            utime.sleep_ms(2000)
-
-
-# --------------------------------
-# CONNEXION WIFI
-# --------------------------------
-
-def connect_station(ssid='', password='', ip='',
-                    mask='', gateway='', dhcp_hostname=''):
-
-    global station
-
-    station = network.WLAN(network.STA_IF)
-
-    wanted_mask = mask if mask else '255.255.255.0'
-    wanted_gateway = gateway
-
-    if ip and not wanted_gateway:
-
-        parts = ip.split('.')
-
-        wanted_gateway = (
-            parts[0] + '.' +
-            parts[1] + '.' +
-            parts[2] + '.1'
-        )
-
-    station.active(True)
-
-    if station.isconnected():
-
-        current_ip = station.ifconfig()[0]
-
-        if station.config('essid') == ssid and current_ip == ip:
-
-            print("Already connected")
-            return True
-
-        station.disconnect()
-        utime.sleep_ms(500)
-
-    if dhcp_hostname:
-
-        station.config(dhcp_hostname=dhcp_hostname)
-
-    if ip:
-
-        station.ifconfig((
-            ip,
-            wanted_mask,
-            wanted_gateway,
-            wanted_gateway
-        ))
-
-    print("Connecting to WiFi...")
-
-    try:
-
-        station.connect(ssid, password)
-
-        start = utime.ticks_ms()
-
-        while not station.isconnected():
-
-            if utime.ticks_diff(
-                utime.ticks_ms(), start
-            ) > 15000:
-
-                print("WiFi connection timeout")
-
-                station.disconnect()
-
-                return False
-
-            utime.sleep_ms(100)
-
-        print("Station connected!")
-        print(station.ifconfig())
-
-        return True
-
-    except Exception as e:
-
-        print("WiFi error:", e)
-
-        return False
-
-
-# --------------------------------
-# NEOPIXEL
-# --------------------------------
-
-def neopixel_showAllLed(neoPx, ledCount, R, G, B):
-
-    for i in range(ledCount):
-
-        neoPx[i] = (R, G, B)
-
-    neoPx.write()
-
-
-# --------------------------------
-# TOUCHES
-# --------------------------------
-
-def appliquer_couleur_tactile(R, G, B):
-
-    if Autorisation == 1 and led_autorisee >= 0:
-
-        np_2[led_autorisee] = (R, G, B)
-        np_2.write()
+    elif chemin == "/api/teacher":
+        payload, code = traiter_api_professeur(server.params)
+        server.send_json(payload, code)
 
     else:
+        server.send_text("Page non trouvee", "404 Not Found")
 
-        neopixel_showAllLed(
-            np_2,
-            NP_LED_COUNT_2,
-            R, G, B
-        )
 
-    led.set_colors(R, G, B)
+PAGE_CONFIRMATION_WIFI = "<h2>Configuration enregistree</h2><p>Redemarrage en cours...</p>"
 
+PAGE_ELEVE_SECOURS = "<h1>Fichier student.html introuvable</h1><p>Placez student.html a la racine de la carte.</p>"
 
-def on_touch_n(button):
+PAGE_PROF_SECOURS = "<h1>Fichier teacher.html introuvable</h1><p>Placez teacher.html a la racine de la carte.</p>"
 
-    appliquer_couleur_tactile(0, 0, 0)
-
-
-def on_touch_s(button):
-
-    appliquer_couleur_tactile(204, 0, 0)
-
-
-def on_touch_e(button):
-
-    appliquer_couleur_tactile(51, 204, 0)
-
-
-def on_touch_w(button):
-
-    appliquer_couleur_tactile(51, 102, 255)
-
-
-# --------------------------------
-# CREATION DE LA PAGE HTML
-# --------------------------------
-
-def create_html_page():
-
-    global server
-
-    server.html_page = """
-<!DOCTYPE html>
-<html>
-<head>
-
-<meta charset="UTF-8">
-
-<meta name="viewport"
-      content="width=device-width, initial-scale=1">
-
-<title>Commande NeoPixel</title>
-
-<style>
-
-body {
-    font-family: Arial, sans-serif;
-    margin: 20px;
-    background-color: #f5f5f5;
-}
-
-h1 {
-    color: #33aacc;
-}
-
-.zone {
-    background-color: white;
-    padding: 15px;
-    margin-bottom: 15px;
-    border-radius: 10px;
-}
-
-input[type=range] {
-    width: 90%;
-}
-
-.valeur {
-    font-size: 20px;
-    font-weight: bold;
-    margin-left: 10px;
-}
-
-.switch-label {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    font-size: 18px;
-}
-
-.switch-label input {
-    width: 25px;
-    height: 25px;
-}
-
-</style>
-
-</head>
-
-<body>
-
-<h1>Commande NeoPixel ESP32</h1>
-
-<hr>
-
-<div class="zone">
-
-<p style="color:#cc66cc;font-size:18px;">
-Numero de LED entre 0 et 29
-</p>
-
-0
-
-<input type="range"
-       min="0"
-       max="29"
-       value="14"
-       id="Num_LED">
-
-29
-
-<span class="valeur" id="5dd04849">14</span>
-
-</div>
-
-
-<div class="zone">
-
-<p style="color:#cc0000;">
-Couleur rouge entre 0 et 255
-</p>
-
-0
-
-<input type="range"
-       min="0"
-       max="255"
-       value="0"
-       id="Rouge">
-
-255
-
-<span class="valeur" id="val_Rouge">0</span>
-
-</div>
-
-
-<div class="zone">
-
-<p style="color:#33aa33;">
-Couleur verte entre 0 et 255
-</p>
-
-0
-
-<input type="range"
-       min="0"
-       max="255"
-       value="0"
-       id="Vert">
-
-255
-
-<span class="valeur" id="val_Vert">0</span>
-
-</div>
-
-
-<div class="zone">
-
-<p style="color:#3366ff;">
-Couleur bleue entre 0 et 255
-</p>
-
-0
-
-<input type="range"
-       min="0"
-       max="255"
-       value="0"
-       id="Bleu">
-
-255
-
-<span class="valeur" id="val_Bleu">0</span>
-
-</div>
-
-
-<div class="zone">
-
-<h3>Autorisation d'allumage</h3>
-
-<label class="switch-label">
-
-    <input type="checkbox" id="Autorisation">
-
-    Autoriser l'allumage de la LED selectionnee
-
-</label>
-
-<p id="etat_switch" style="color:red;">
-    OFF - Allumage interdit
-</p>
-
-</div>
-
-
-<script>
-
-var fileRequetes = Promise.resolve();
-
-function envoyerValeur(id, valeur) {
-
-    fileRequetes = fileRequetes.then(function() {
-
-        return fetch('/' + id + '=' + valeur);
-
-    }).catch(function(error) {
-
-        console.log("Erreur envoi :", error);
-
-    });
-
-}
-
-
-var curseurs = [
-    "Num_LED",
-    "Rouge",
-    "Vert",
-    "Bleu"
-];
-
-curseurs.forEach(function(id) {
-
-    var curseur = document.getElementById(id);
-
-    curseur.addEventListener("input", function() {
-
-        envoyerValeur(id, curseur.value);
-
-        var affichage = document.getElementById(
-            id === "Num_LED" ? "5dd04849" : "val_" + id
-        );
-
-        if (affichage) {
-            affichage.textContent = curseur.value;
-        }
-
-    });
-
-});
-
-
-var interrupteur = document.getElementById("Autorisation");
-var etat = document.getElementById("etat_switch");
-
-function actualiserEtatSwitch(valeur) {
-
-    if (valeur === 1) {
-
-        etat.textContent = "ON - Allumage autorise";
-        etat.style.color = "green";
-
-    } else {
-
-        etat.textContent = "OFF - Allumage interdit";
-        etat.style.color = "red";
-
-    }
-
-}
-
-interrupteur.addEventListener("change", function() {
-
-    var valeur = interrupteur.checked ? 1 : 0;
-
-    actualiserEtatSwitch(valeur);
-    envoyerValeur("Autorisation", valeur);
-
-});
-
-interrupteur.checked = false;
-actualiserEtatSwitch(0);
-envoyerValeur("Autorisation", 0);
-
-
-function demanderVariables() {
-
-    fetch('/requestVariables')
-
-        .then(function(response) {
-            return response.json();
-        })
-
-        .then(function(data) {
-
-            if (data.spans) {
-
-                for (var id in data.spans) {
-
-                    var element = document.getElementById(id);
-
-                    if (element) {
-                        element.textContent = data.spans[id];
-                    }
-
-                }
-
-            }
-
-        })
-
-        .catch(function(error) {});
-
-}
-
-setInterval(demanderVariables, 1000);
-
-</script>
-
-</body>
-</html>
-    """
-
-
-# --------------------------------
-# DEMARRAGE
-# --------------------------------
-
-neopixel_showAllLed(
-    np_2,
-    NP_LED_COUNT_2,
-    0, 0, 0
+PAGE_WIFI_SECOURS = (
+    "<h2>Configuration Wi-Fi</h2>"
+    "<form method='POST' action='/wifi'>"
+    "<label>SSID</label><input name='ssid' required><br>"
+    "<label>Mot de passe</label><input name='password' type='password'><br>"
+    "<button type='submit'>Enregistrer et redemarrer</button>"
+    "</form>"
 )
 
-if configuration_wifi():
 
-    if server.start(
-        sta=station,
-        ip='0.0.0.0',
-        port=SERVER_PORT
-    ):
+actualiser_bandeau()
+initialiser_reseau()
+server.start(sta=sta, ip="0.0.0.0", port=PORT)
+reinitialiser_affichage()
+log("Serveur Web pret : http://" + adresse_ip)
 
-        create_html_page()
+try:
+    led.set_colors(255, 153, 255)
+except Exception:
+    pass
 
-        led.set_colors(255, 153, 255)
-
-        print("Serveur Web pret :")
-        print("http://" + station.ifconfig()[0])
-
-    else:
-
-        print("Impossible de demarrer le serveur")
-
-else:
-
-    print("Impossible de se connecter au WiFi")
-
-# --------------------------------
-# ACTIVATION touches tactiles pour commande neopixel
-# --------------------------------
-
-touch_n.on_touch_touched(on_touch_n)
-touch_s.on_touch_touched(on_touch_s)
-touch_e.on_touch_touched(on_touch_e)
-touch_w.on_touch_touched(on_touch_w)
-
-
-# --------------------------------
-# INITIALISATION DU VERROUILLAGE
-# --------------------------------
-
-led_autorisee = -1
-ancienne_autorisation = 0
-derniere_couleur_web = None
-
-
-# --------------------------------
-# BOUCLE PRINCIPALE
-# --------------------------------
-
+derniere_maj_ecran = utime.ticks_ms()
 dernier_nettoyage = utime.ticks_ms()
-derniere_maj_ip = utime.ticks_ms()
+dernier_diagnostic = utime.ticks_ms()
 
 while True:
-
     try:
-
-        # AFFICHAGE PERMANENT DE L'IP (toutes les 500 ms)
-
-        if utime.ticks_diff(
-            utime.ticks_ms(),
-            derniere_maj_ip
-        ) > 500:
-
-            afficher_ip_permanent()
-
-            derniere_maj_ip = utime.ticks_ms()
-
-
-        # VERIFICATION WIFI
-
-        if station is None or not station.isconnected():
-
-            print("WiFi disconnected")
-
-            if connect_station(
-                ssid=SSID_WIFI,
-                password=PASSWORD_WIFI
-            ):
-                if server.start(
-                    sta=station,
-                    ip='0.0.0.0',
-                    port=SERVER_PORT
-                ):
-
-                    create_html_page()
-
-                    for client_ip in server.web_data_DB:
-
-                        server.web_data_DB[client_ip]["Autorisation"] = 0
-
-                    server.current_values["Autorisation"] = 0
-
-                    Autorisation = 0
-                    ancienne_autorisation = 0
-                    led_autorisee = -1
-                    derniere_couleur_web = None
-
-                else:
-
-                    print("Impossible de redemarrer le serveur")
-
-                    utime.sleep_ms(500)
-                    continue
-
-            else:
-
-                utime.sleep_ms(500)
-                continue
-
-
-        # TRAITEMENT REQUETE HTTP
-
-        server.sendHtmlPage(True)
-
-
-        # BOUTON A : LED BLANCHES
-
-        if button_a.was_pressed():
-
-            neopixel_showAllLed(
-                np_2,
-                NP_LED_COUNT_2,
-                255, 255, 255
-            )
-
-            print("Toutes les LED allumees en blanc")
-
-
-        # BOUTON B : LED ETEINTES
-
-        if button_b.was_pressed():
-
-            neopixel_showAllLed(
-                np_2,
-                NP_LED_COUNT_2,
-                0, 0, 0
-            )
-
-            print("Toutes les LED eteintes")
-
-
-        # LECTURE DES VALEURS
-
-        Num_LED = int(server.getValueById("Num_LED"))
-
-        Val_Rouge = int(server.getValueById("Rouge"))
-        Val_Vert = int(server.getValueById("Vert"))
-        Val_Bleu = int(server.getValueById("Bleu"))
-
-        Autorisation = int(
-            server.getValueById("Autorisation")
-        )
-
-
-        # SECURISATION
-
-        Num_LED = max(0, min(29, Num_LED))
-
-        Val_Rouge = max(0, min(255, Val_Rouge))
-        Val_Vert = max(0, min(255, Val_Vert))
-        Val_Bleu = max(0, min(255, Val_Bleu))
-
-        Autorisation = max(0, min(1, Autorisation))
-
-
-        # PASSAGE OFF -> ON
-
-        if Autorisation == 1 and ancienne_autorisation == 0:
-
-            led_autorisee = Num_LED
-
-            derniere_couleur_web = None
-
-            print("LED verrouillee :", led_autorisee)
-
-
-        # PASSAGE ON -> OFF
-
-        if Autorisation == 0:
-
-            led_autorisee = -1
-
-            derniere_couleur_web = None
-
-
-        # COMMANDE LED AUTORISEE
-
-        if Autorisation == 1 and led_autorisee >= 0:
-
-            couleur_web = (
-                Val_Rouge,
-                Val_Vert,
-                Val_Bleu
-            )
-
-            if couleur_web != derniere_couleur_web:
-
-                np_2[led_autorisee] = couleur_web
-                np_2.write()
-
-                derniere_couleur_web = couleur_web
-
-
-        # MEMORISATION SWITCH
-
-        ancienne_autorisation = Autorisation
-
-
-        # ACTUALISATION NAVIGATEUR
-
-        html_variables = {
-            'spans': {
-                '5dd04849': Num_LED
-            }
-        }
-
-        server.sendVariables(html_variables)
-
-
-        # FERMETURE CLIENT
-
-        server.closeClient(True)
-
-
-        # NETTOYAGE MEMOIRE
-
-        if utime.ticks_diff(
-            utime.ticks_ms(),
-            dernier_nettoyage
-        ) > 10000:
-
+        if server.receive_request():
+            log("R", server.path[:40])
+            traiter_requete()
+            log("T")
+            server.attendre_fermeture()
             gc.collect()
 
+        if utime.ticks_diff(utime.ticks_ms(), dernier_diagnostic) > 30000:
+            log(
+                "ETAT BOOT:" + str(nombre_demarrages)
+                + " T:" + str(utime.ticks_diff(utime.ticks_ms(), demarrage) // 1000)
+                + "s RAM:" + str(gc.mem_free())
+            )
+            dernier_diagnostic = utime.ticks_ms()
+            try:
+                if gc.mem_free() < 4000:
+                    log("RAM critique, redemarrage de securite")
+                    try:
+                        open("redemarrage_oom.txt", "w").write("1")
+                    except Exception:
+                        pass
+                    utime.sleep_ms(300)
+                    machine.reset()
+            except Exception:
+                pass
+
+        surveiller_wifi()
+
+        if utime.ticks_diff(utime.ticks_ms(), derniere_maj_ecran) > 1000:
+            afficher_etat()
+            derniere_maj_ecran = utime.ticks_ms()
+
+        if utime.ticks_diff(utime.ticks_ms(), dernier_nettoyage) > 4000:
+            gc.collect()
             dernier_nettoyage = utime.ticks_ms()
 
-        utime.sleep_ms(20)
-
+        utime.sleep_ms(5)
 
     except Exception as e:
-
-        print("Erreur serveur :", e)
-
+        afficher_erreur(e)
+        try:
+            afficher_ecran(
+                "ERREUR",
+                [repr(e)[:26], str(e)[:26], server.path[:24]]
+            )
+        except Exception:
+            pass
         server.closeClient(True)
-
         gc.collect()
-
-        utime.sleep_ms(200)
+        utime.sleep_ms(2000)
+        reinitialiser_affichage()

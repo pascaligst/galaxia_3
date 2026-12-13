@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Configuration Wi-Fi ESP32</title>
+<style>
+body {
+    font-family: Arial, sans-serif;
+    background: #edf2f7;
+    padding: 20px;
+}
+.panel {
+    background: white;
+    padding: 20px;
+    border-radius: 10px;
+    max-width: 500px;
+    margin: auto;
+}
+input {
+    width: 95%;
+    padding: 10px;
+    margin: 8px 0;
+    box-sizing: border-box;
+}
+button {
+    padding: 12px;
+    background: #1769aa;
+    color: white;
+    border: 0;
+    border-radius: 5px;
+}
+</style>
+</head>
+<body>
+<div class="panel">
+<h2>Configuration Wi-Fi de l'ESP32</h2>
+<p>Saisis les identifiants du Wi-Fi du college.</p>
+<form method="POST" action="/wifi">
+<label>Nom du reseau Wi-Fi (SSID)</label>
+<input name="ssid" required>
+<label>Mot de passe Wi-Fi</label>
+<input name="password" type="password">
+<button type="submit">Enregistrer et redemarrer</button>
+</form>
+<p>Apres enregistrement, l'ESP32 redemarre et tente de rejoindre le reseau.</p>
+</div>
+</body>
+</html>
