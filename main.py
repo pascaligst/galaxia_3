@@ -25,8 +25,6 @@ from classe import *
 
 DEBUG = False
 
-wdt = None
-
 motif_redemarrage = ""
 try:
     os.stat("redemarrage_oom.txt")
@@ -35,8 +33,12 @@ try:
 except OSError:
     pass
 try:
-    if not motif_redemarrage and machine.reset_reason() == machine.WDT_RESET:
-        motif_redemarrage = "Gel (watchdog)"
+    if not motif_redemarrage:
+        motif = machine.reset_reason()
+        if motif == machine.WDT_RESET:
+            motif_redemarrage = "Gel (watchdog)"
+        elif hasattr(machine, "BROWNOUT_RESET") and motif == machine.BROWNOUT_RESET:
+            motif_redemarrage = "Chute tension (alim)"
 except Exception:
     pass
 
@@ -44,15 +46,6 @@ except Exception:
 def log(*args):
     if DEBUG:
         print(*args)
-
-
-def nourrir_watchdog():
-    global wdt
-    if wdt:
-        try:
-            wdt.feed()
-        except Exception:
-            pass
 
 try:
     import esp
@@ -151,7 +144,6 @@ def connecter_wifi(ssid=None, password=None):
             if utime.ticks_diff(utime.ticks_ms(), debut) > DELAI_CONNEXION_WIFI * 1000:
                 break
             utime.sleep_ms(300)
-            nourrir_watchdog()
         if sta.isconnected():
             adresse_ip = sta.ifconfig()[0]
             mode_reseau = "STA"
@@ -363,15 +355,6 @@ dernier_diagnostic = utime.ticks_ms()
 
 while True:
     try:
-        nourrir_watchdog()
-
-        if wdt is None and utime.ticks_diff(utime.ticks_ms(), demarrage) > 20000:
-            try:
-                wdt = machine.WDT(timeout=8000)
-                wdt.feed()
-            except Exception:
-                wdt = False
-
         if server.receive_request():
             log("R", server.path[:40])
             traiter_requete()
