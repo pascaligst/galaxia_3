@@ -169,31 +169,22 @@ def demarrer_point_acces():
         pass
     try:
         ap = network.WLAN(network.AP_IF)
-        ap.active(True)
-        configure = False
-        securite = getattr(network, "AUTH_WPA2_PSK", 3)
         try:
-            ap.config(
-                essid=SSID_AP,
-                password=PASSWORD_AP,
-                authmode=securite
-            )
-            configure = True
+            ap.active(False)
+            utime.sleep_ms(200)
         except Exception:
             pass
-        if not configure:
+        configure = False
+        securite = getattr(network, "AUTH_WPA2_PSK", 3)
+        for reglages in (
+            {"essid": SSID_AP, "password": PASSWORD_AP, "authmode": securite},
+            {"essid": SSID_AP, "password": PASSWORD_AP, "security": securite},
+            {"essid": SSID_AP, "password": PASSWORD_AP},
+        ):
             try:
-                ap.config(
-                    essid=SSID_AP,
-                    password=PASSWORD_AP,
-                    security=securite
-                )
+                ap.config(**reglages)
                 configure = True
-            except Exception:
-                pass
-        if not configure:
-            try:
-                ap.config(essid=SSID_AP, password=PASSWORD_AP)
+                break
             except Exception:
                 pass
         if not configure:
@@ -201,6 +192,7 @@ def demarrer_point_acces():
                 ap.config(essid=SSID_AP)
             except Exception:
                 pass
+        ap.active(True)
         utime.sleep_ms(1000)
         try:
             adresse_ip = ap.ifconfig()[0]
