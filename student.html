@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pilotage des LED</title>
+<style>
+body {
+    font-family: Arial, sans-serif;
+    background: #edf2f7;
+    margin: 0;
+    padding: 15px;
+}
+h1, h2 {
+    text-align: center;
+    color: #183153;
+}
+h2 {
+    text-align: left;
+}
+.panel {
+    background: white;
+    padding: 15px;
+    margin: 12px auto;
+    border-radius: 12px;
+    max-width: 850px;
+    box-shadow: 0 2px 6px #0002;
+}
+input, button {
+    font-size: 16px;
+    padding: 9px;
+    margin: 5px;
+}
+button {
+    border: 0;
+    border-radius: 6px;
+    background: #1769aa;
+    color: white;
+    cursor: pointer;
+}
+#leds {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+    gap: 10px;
+}
+.led {
+    background: #f5f7fa;
+    border: 1px solid #ccd5df;
+    border-radius: 9px;
+    padding: 12px;
+}
+.led.reservee {
+    border: 2px solid #159447;
+}
+.led.bloquee {
+    border: 2px solid #d33;
+    background: #fff0f0;
+}
+.entete-led {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 6px;
+}
+.entete-led h3 {
+    margin: 0;
+}
+.voyant-couleur {
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    border: 2px solid #334155;
+    background: rgb(0, 0, 0);
+    box-shadow: inset 0 0 4px #0006;
+    flex-shrink: 0;
+}
+.statut {
+    font-size: 13px;
+    margin-top: 7px;
+    min-height: 18px;
+}
+.canal-ligne {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin: 8px 0 2px 0;
+    font-size: 14px;
+}
+.valeur-rgb {
+    font-weight: bold;
+    font-variant-numeric: tabular-nums;
+    min-width: 34px;
+    text-align: right;
+}
+.couleur {
+    width: 95%;
+}
+.message {
+    font-weight: bold;
+    margin-top: 10px;
+}
+</style>
+</head>
+<body>
+
+<h1>Pilotage du bandeau LED</h1>
+
+<div class="panel">
+<h2>Identification du poste</h2>
+<label>Numero du poste :</label>
+<input type="number" id="poste" min="1" max="30" value="1">
+<button onclick="connexion()">Se connecter</button>
+<div id="etat" class="message">Choisis ton numero de poste.</div>
+</div>
+
+<div class="panel" id="commandes" style="display:none">
+<h2>Mes LED</h2>
+<p>Tu peux reserver au maximum deux LED. Coche une case pour reserver une LED.</p>
+<p id="compteur"></p>
+<div id="messageGlobal" class="message"></div>
+</div>
+
+<div class="panel" id="zoneLeds" style="display:none">
+<h2>Les 30 LED disponibles</h2>
+<div id="leds"></div>
+</div>
+
+<script>
+let station = "";
+let identifiant = "";
+let connecte = false;
+let verrouProf = false;
+let pollEnCours = false;
+let timersCouleur = {};
+
+function creerIdentifiant() {
+    let id = localStorage.getItem("esp32_identifiant");
+    if (!id) {
+        id = Math.random().toString(36).substring(2, 12);
+        localStorage.setItem("esp32_identifiant", id);
+    }
+    return id;
+}
+
+identifiant = creerIdentifiant();
+
+async function requete(url) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 3500);
+    try {
+        const reponse = await fetch(url, { cache: "no-store", signal: ctrl.signal });
+        return await reponse.json();
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+function afficherMessage(message) {
+    document.getElementById("etat").textContent = message;
+}
+
+async function connexion() {
+    station = document.getElementById("poste").value;
+    if (!station || Number(station) < 1 || Number(station) > 30) {
+        afficherMessage("Choisis un poste entre 1 et 30.");
+        return;
+    }
+    afficherMessage("Connexion en cours...");
+    try {
+        const data = await requete("/api/claim?station=" + encodeURIComponent(station) + "&id=" + encodeURIComponent(identifiant));
+        if (!data.ok) {
+            afficherMessage(data.message);
+            return;
+        }
+        connecte = true;
+        afficherMessage("Connecte au poste " + station);
+        document.getElementById("commandes").style.display = "block";
+        document.getElementById("zoneLeds").style.display = "block";
+        await actualiser();
+    } catch (e) {
+        afficherMessage("Erreur de communication avec l'ESP32.");
+    }
+}
+
+function mettreAJourVoyant(index) {
+    const voyant = document.getElementById("voyant" + index);
+    const r = document.getElementById("r" + index).value;
+    const g = document.getElementById("g" + index).value;
+    const b = document.getElementById("b" + index).value;
+    if (voyant) {
+        voyant.style.backgroundColor = "rgb(" + r + ", " + g + ", " + b + ")";
+    }
+}
+
+function creerInterfaceLeds() {
+    const zone = document.getElementById("leds");
+    zone.innerHTML = "";
+    for (let i = 1; i <= 30; i++) {
+        const div = document.createElement("div");
+        div.className = "led";
+        div.id = "led" + i;
+        div.innerHTML = `
+            <div class="entete-led">
+                <h3>LED ${i}</h3>
+                <div class="voyant-couleur" id="voyant${i}" title="Apercu RGB"></div>
+            </div>
+            <label>
+                <input type="checkbox" id="check${i}" onchange="changerAutorisation(${i}, this.checked)">
+                Autoriser l'allumage
+            </label>
+            <div class="statut" id="statut${i}">Disponible</div>
+            <div class="canal-ligne"><span>Rouge</span><span class="valeur-rgb" id="val_r${i}">0</span></div>
+            <input class="couleur" type="range" min="0" max="255" value="0" id="r${i}" oninput="modifierCouleur(${i}, 'r', this.value)">
+            <div class="canal-ligne"><span>Vert</span><span class="valeur-rgb" id="val_g${i}">0</span></div>
+            <input class="couleur" type="range" min="0" max="255" value="0" id="g${i}" oninput="modifierCouleur(${i}, 'g', this.value)">
+            <div class="canal-ligne"><span>Bleu</span><span class="valeur-rgb" id="val_b${i}">0</span></div>
+            <input class="couleur" type="range" min="0" max="255" value="0" id="b${i}" oninput="modifierCouleur(${i}, 'b', this.value)">
+        `;
+        zone.appendChild(div);
+    }
+}
+
+creerInterfaceLeds();
+
+async function changerAutorisation(index, autoriser) {
+    if (!connecte) return;
+    const valeur = autoriser ? 1 : 0;
+    try {
+        const data = await requete(
+            "/api/set?station=" + encodeURIComponent(station) +
+            "&id=" + encodeURIComponent(identifiant) +
+            "&led=" + index + "&field=on&value=" + valeur
+        );
+        if (!data.ok) {
+            alert(data.message);
+        }
+        await actualiser();
+    } catch (e) {
+        alert("Erreur de communication avec l'ESP32.");
+        await actualiser();
+    }
+}
+
+function modifierCouleur(index, prop, valeur) {
+    const affichage = document.getElementById("val_" + prop + index);
+    if (affichage) {
+        affichage.textContent = valeur;
+    }
+    mettreAJourVoyant(index);
+    if (!connecte) return;
+    const cle = index + "_" + prop;
+    if (timersCouleur[cle]) {
+        clearTimeout(timersCouleur[cle]);
+    }
+    timersCouleur[cle] = setTimeout(async function() {
+        try {
+            await requete(
+                "/api/set?station=" + encodeURIComponent(station) +
+                "&id=" + encodeURIComponent(identifiant) +
+                "&led=" + index + "&field=" + prop + "&value=" + valeur
+            );
+        } catch (e) {}
+    }, 120);
+}
+
+async function actualiser() {
+    if (!connecte || pollEnCours) return;
+    pollEnCours = true;
+    try {
+        const data = await requete(
+            "/api/state?station=" + encodeURIComponent(station) +
+            "&id=" + encodeURIComponent(identifiant)
+        );
+        if (!data.ok) {
+            connecte = false;
+            afficherMessage(data.message);
+            return;
+        }
+        verrouProf = data.locked;
+        document.getElementById("compteur").textContent = "LED reservees : " + data.owned_count + " / 2";
+        if (data.locked) {
+            document.getElementById("messageGlobal").textContent = "Le professeur a bloque les modifications.";
+        } else if (!data.global_enabled) {
+            document.getElementById("messageGlobal").textContent = "Le bandeau est eteint par le professeur.";
+        } else if (data.rainbow) {
+            document.getElementById("messageGlobal").textContent = "Mode arc-en-ciel temporaire actif (affichage des eleves en pause).";
+        } else {
+            document.getElementById("messageGlobal").textContent = "";
+        }
+
+        for (let i = 0; i < data.leds.length; i++) {
+            const led = data.leds[i];
+            const index = led.index;
+            const div = document.getElementById("led" + index);
+            const check = document.getElementById("check" + index);
+            const statut = document.getElementById("statut" + index);
+            const r = document.getElementById("r" + index);
+            const g = document.getElementById("g" + index);
+            const b = document.getElementById("b" + index);
+            const valR = document.getElementById("val_r" + index);
+            const valG = document.getElementById("val_g" + index);
+            const valB = document.getElementById("val_b" + index);
+
+            const proprietaire = led.owner;
+            const moi = proprietaire === station;
+            const libre = proprietaire === null;
+
+            div.className = "led";
+            if (moi) {
+                div.classList.add("reservee");
+                statut.textContent = "Reservee par ton poste";
+            } else if (libre) {
+                statut.textContent = "Disponible";
+            } else {
+                div.classList.add("bloquee");
+                statut.textContent = "Bloquee par le poste " + proprietaire;
+            }
+
+            check.checked = moi;
+            check.disabled = verrouProf || (!moi && !libre);
+            r.disabled = !moi || verrouProf;
+            g.disabled = !moi || verrouProf;
+            b.disabled = !moi || verrouProf;
+
+            if (moi) {
+                r.value = led.r;
+                g.value = led.g;
+                b.value = led.b;
+                valR.textContent = led.r;
+                valG.textContent = led.g;
+                valB.textContent = led.b;
+            } else {
+                r.value = 0;
+                g.value = 0;
+                b.value = 0;
+                valR.textContent = 0;
+                valG.textContent = 0;
+                valB.textContent = 0;
+            }
+            mettreAJourVoyant(index);
+        }
+    } catch (e) {
+    } finally {
+        pollEnCours = false;
+    }
+}
+
+window.addEventListener("pagehide", function(event) {
+    if (connecte && !event.persisted) {
+        const donnees = new URLSearchParams();
+        donnees.append("station", station);
+        donnees.append("id", identifiant);
+        navigator.sendBeacon("/api/leave", donnees);
+    }
+});
+
+setInterval(function() {
+    if (connecte) actualiser();
+}, 6000);
+</script>
+</body>
+</html>

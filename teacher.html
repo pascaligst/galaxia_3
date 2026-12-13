@@ -1,0 +1,440 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Administration professeur</title>
+<style>
+body {
+    font-family: Arial, sans-serif;
+    background: #edf2f7;
+    padding: 15px;
+}
+h1 {
+    text-align: center;
+    color: #183153;
+}
+.panel {
+    background: white;
+    padding: 15px;
+    margin: 12px auto;
+    border-radius: 10px;
+    max-width: 1450px;
+    box-shadow: 0 2px 6px #0001;
+}
+.comparaison-grid {
+    display: grid;
+    grid-template-columns: 1.4fr 1fr;
+    gap: 16px;
+    max-width: 1450px;
+    margin: 12px auto;
+    align-items: start;
+}
+.comparaison-grid .panel {
+    margin: 0;
+    max-width: none;
+    overflow-x: auto;
+}
+@media (max-width: 1100px) {
+    .comparaison-grid {
+        grid-template-columns: 1fr;
+    }
+}
+button {
+    padding: 10px 15px;
+    margin: 5px;
+    border: 0;
+    border-radius: 5px;
+    color: white;
+    background: #1769aa;
+    cursor: pointer;
+}
+button.actif {
+    background: #159447;
+}
+.danger {
+    background: #c62828;
+}
+.comparaison-table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-top: 8px;
+}
+.comparaison-table td, .comparaison-table th {
+    padding: 4px 6px;
+    border: 1px solid #ccc;
+    text-align: center;
+    height: 44px;
+    box-sizing: border-box;
+    vertical-align: middle;
+}
+.comparaison-table th {
+    background: #dce6f1;
+}
+.comparaison-table button.danger {
+    padding: 6px 10px;
+    margin: 0;
+}
+.voyant-couleur {
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    border: 2px solid #334155;
+    display: inline-block;
+    box-shadow: inset 0 0 3px #0005;
+    flex-shrink: 0;
+    vertical-align: middle;
+}
+.voyant-vide {
+    border-color: #94a3b8;
+    background: #e2e8f0;
+    box-shadow: none;
+}
+input[type="number"] {
+    width: 60px;
+    padding: 4px;
+    box-sizing: border-box;
+}
+input[type="text"] {
+    width: 96px;
+    padding: 4px;
+    box-sizing: border-box;
+}
+.actions-arc {
+    margin-top: 10px;
+}
+.entete-sous-titre {
+    min-height: 36px;
+    margin: 0 0 8px 0;
+    display: flex;
+    align-items: center;
+}
+.ligne-reservee td:first-child {
+    font-weight: bold;
+    background: #e8f5e9;
+    color: #156f36;
+}
+.rgb-val {
+    font-variant-numeric: tabular-nums;
+    font-weight: bold;
+}
+</style>
+</head>
+<body>
+
+<h1>Interface professeur</h1>
+
+<div class="panel">
+<h2>Connexion professeur</h2>
+<input type="password" id="code" placeholder="Code professeur">
+<button onclick="connexion()">Connexion</button>
+<div id="message"></div>
+</div>
+
+<div id="administration" style="display:none">
+<div class="panel">
+<h2>Commandes generales</h2>
+<button onclick="action('global')">Allumer / eteindre le bandeau</button>
+<button onclick="action('lock')">Bloquer / debloquer les eleves</button>
+<button id="btnRainbow" onclick="action('rainbow')">Arc-en-ciel temporaire : OFF</button>
+<button class="danger" onclick="reinitialiser()">Reinitialiser la classe</button>
+<p id="etatGlobal"></p>
+<p id="etatVerrou"></p>
+<p id="etatArcEnCiel"></p>
+</div>
+
+<div class="comparaison-grid">
+<div class="panel">
+<h2>Tableau des couleurs de l'arc-en-ciel (parametrable)</h2>
+<p class="entete-sous-titre">Modifie les valeurs R, G, B ou le nom des 30 LED, puis clique sur Enregistrer le tableau.</p>
+<table class="comparaison-table">
+<thead>
+<tr>
+<th>#</th>
+<th>Nom</th>
+<th>Voyant</th>
+<th>R</th>
+<th>G</th>
+<th>B</th>
+<th>Action</th>
+</tr>
+</thead>
+<tbody id="tableauArcEnCiel"></tbody>
+</table>
+<div class="actions-arc">
+<button onclick="ajouterCouleurArcEnCiel()">Ajouter une couleur</button>
+<button onclick="enregistrerArcEnCiel()">Enregistrer le tableau</button>
+<button onclick="reinitialiserArcEnCiel()">Valeurs par defaut</button>
+<span id="messageArcEnCiel"></span>
+</div>
+</div>
+
+<div class="panel">
+<h2>Reservations des postes</h2>
+<p id="resume" class="entete-sous-titre"></p>
+<table class="comparaison-table">
+<thead>
+<tr>
+<th>Poste</th>
+<th>LED</th>
+<th>Voyant</th>
+<th>R</th>
+<th>G</th>
+<th>B</th>
+</tr>
+</thead>
+<tbody id="tableau"></tbody>
+</table>
+</div>
+</div>
+</div>
+
+<script>
+let codeProf = "";
+let connecte = false;
+let pollEnCours = false;
+let editionArcEnCiel = false;
+let couleursArcEnCiel = [];
+
+async function appel(url) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 3500);
+    try {
+        const reponse = await fetch(url, { cache: "no-store", signal: ctrl.signal });
+        return await reponse.json();
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+async function connexion() {
+    codeProf = document.getElementById("code").value;
+    try {
+        const data = await appel("/api/teacher?action=state&code=" + encodeURIComponent(codeProf));
+        if (!data.ok) {
+            document.getElementById("message").textContent = "Code incorrect.";
+            return;
+        }
+        connecte = true;
+        document.getElementById("administration").style.display = "block";
+        document.getElementById("message").textContent = "Connexion professeur reussie.";
+        couleursArcEnCiel = Array.isArray(data.rainbow_colors) ? data.rainbow_colors : [];
+        afficher(data, true);
+    } catch (e) {
+        document.getElementById("message").textContent = "Erreur de communication.";
+    }
+}
+
+async function action(nom, extraQuery = "") {
+    if (!connecte) return;
+    try {
+        const data = await appel(
+            "/api/teacher?action=" + encodeURIComponent(nom) +
+            "&code=" + encodeURIComponent(codeProf) + extraQuery
+        );
+        if (!data.ok) {
+            alert(data.message);
+            return;
+        }
+        if (Array.isArray(data.rainbow_colors)) {
+            couleursArcEnCiel = data.rainbow_colors;
+            editionArcEnCiel = false;
+        }
+        afficher(data, true);
+    } catch (e) {
+        alert("Erreur de communication.");
+    }
+}
+
+async function reinitialiser() {
+    if (!confirm("Toutes les reservations vont etre liberees. Continuer ?")) return;
+    await action("reset");
+}
+
+function bornerRgb(val) {
+    const n = parseInt(val, 10);
+    if (isNaN(n)) return 0;
+    if (n < 0) return 0;
+    if (n > 255) return 255;
+    return n;
+}
+
+function mettreAJourApercuLigne(idx) {
+    const r = bornerRgb(document.getElementById("arc_r_" + idx).value);
+    const g = bornerRgb(document.getElementById("arc_g_" + idx).value);
+    const b = bornerRgb(document.getElementById("arc_b_" + idx).value);
+    const voyant = document.getElementById("arc_voyant_" + idx);
+    if (voyant) {
+        voyant.style.backgroundColor = "rgb(" + r + ", " + g + ", " + b + ")";
+    }
+}
+
+function lireTableauDepuisDom() {
+    const res = [];
+    const lignes = document.querySelectorAll("#tableauArcEnCiel tr");
+    for (let i = 0; i < lignes.length; i++) {
+        const nomEl = document.getElementById("arc_nom_" + i);
+        const rEl = document.getElementById("arc_r_" + i);
+        const gEl = document.getElementById("arc_g_" + i);
+        const bEl = document.getElementById("arc_b_" + i);
+        if (nomEl && rEl && gEl && bEl) {
+            res.push({
+                nom: (nomEl.value || ("LED " + (i + 1))).trim().substring(0, 24),
+                r: bornerRgb(rEl.value),
+                g: bornerRgb(gEl.value),
+                b: bornerRgb(bEl.value)
+            });
+        }
+    }
+    return res;
+}
+
+function afficherTableauArcEnCiel(liste) {
+    const corps = document.getElementById("tableauArcEnCiel");
+    let html = "";
+    for (let i = 0; i < liste.length; i++) {
+        const c = liste[i];
+        const r = bornerRgb(c.r);
+        const g = bornerRgb(c.g);
+        const b = bornerRgb(c.b);
+        const nom = (c.nom || ("LED " + (i + 1))).replace(/"/g, "&quot;");
+        html += "<tr>";
+        html += "<td>" + (i + 1) + "</td>";
+        html += '<td><input type="text" id="arc_nom_' + i + '" value="' + nom + '" oninput="editionArcEnCiel=true"></td>';
+        html += '<td><span class="voyant-couleur" id="arc_voyant_' + i + '" style="background:rgb(' + r + ',' + g + ',' + b + ')"></span></td>';
+        html += '<td><input type="number" min="0" max="255" id="arc_r_' + i + '" value="' + r + '" oninput="editionArcEnCiel=true;mettreAJourApercuLigne(' + i + ')"></td>';
+        html += '<td><input type="number" min="0" max="255" id="arc_g_' + i + '" value="' + g + '" oninput="editionArcEnCiel=true;mettreAJourApercuLigne(' + i + ')"></td>';
+        html += '<td><input type="number" min="0" max="255" id="arc_b_' + i + '" value="' + b + '" oninput="editionArcEnCiel=true;mettreAJourApercuLigne(' + i + ')"></td>';
+        html += '<td><button class="danger" onclick="supprimerCouleurArcEnCiel(' + i + ')">Supprimer</button></td>';
+        html += "</tr>";
+    }
+    corps.innerHTML = html;
+}
+
+function ajouterCouleurArcEnCiel() {
+    const courantes = lireTableauDepuisDom();
+    if (courantes.length >= 30) {
+        alert("Maximum 30 LED dans le tableau.");
+        return;
+    }
+    courantes.push({ nom: "LED " + (courantes.length + 1), r: 128, g: 128, b: 128 });
+    couleursArcEnCiel = courantes;
+    editionArcEnCiel = true;
+    afficherTableauArcEnCiel(couleursArcEnCiel);
+}
+
+function supprimerCouleurArcEnCiel(index) {
+    const courantes = lireTableauDepuisDom();
+    if (courantes.length <= 1) {
+        alert("Il faut au moins une couleur dans l'arc-en-ciel.");
+        return;
+    }
+    courantes.splice(index, 1);
+    couleursArcEnCiel = courantes;
+    editionArcEnCiel = true;
+    afficherTableauArcEnCiel(couleursArcEnCiel);
+}
+
+async function enregistrerArcEnCiel() {
+    const courantes = lireTableauDepuisDom();
+    if (courantes.length === 0) return;
+    const payloadJson = encodeURIComponent(JSON.stringify(courantes));
+    await action("set_rainbow", "&colors=" + payloadJson);
+    document.getElementById("messageArcEnCiel").textContent = "Tableau enregistre.";
+}
+
+async function reinitialiserArcEnCiel() {
+    await action("reset_rainbow");
+    document.getElementById("messageArcEnCiel").textContent = "Valeurs par defaut restaurees.";
+}
+
+function afficher(data, forcerTableau = false) {
+    if (!data.ok) return;
+    document.getElementById("etatGlobal").textContent =
+        "Bandeau : " + (data.global_enabled ? "ALLUME" : "ETEINT");
+    document.getElementById("etatVerrou").textContent =
+        "Modifications eleves : " + (data.locked ? "BLOQUEES" : "AUTORISEES");
+    document.getElementById("etatArcEnCiel").textContent =
+        "Arc-en-ciel temporaire : " + (data.rainbow ? "ACTIF (couleurs eleves en attente)" : "INACTIF (couleurs eleves actives)");
+
+    const btnRainbow = document.getElementById("btnRainbow");
+    btnRainbow.textContent = "Arc-en-ciel temporaire : " + (data.rainbow ? "ON" : "OFF");
+    if (data.rainbow) {
+        btnRainbow.classList.add("actif");
+    } else {
+        btnRainbow.classList.remove("actif");
+    }
+
+    if (Array.isArray(data.rainbow_colors)) {
+        couleursArcEnCiel = data.rainbow_colors;
+        if (forcerTableau || !editionArcEnCiel) {
+            afficherTableauArcEnCiel(couleursArcEnCiel);
+        }
+    }
+
+    document.getElementById("resume").textContent =
+        data.nb_clients + " poste(s) connecte(s) - " + data.nb_leds + " LED reservee(s) sur 30.";
+
+    const etatParLed = {};
+    if (Array.isArray(data.leds)) {
+        for (const item of data.leds) {
+            etatParLed[item.index] = item;
+        }
+    } else if (Array.isArray(data.clients)) {
+        for (const p of data.clients) {
+            for (const led of p.leds) {
+                etatParLed[led.index] = {
+                    index: led.index,
+                    owner: p.station,
+                    r: led.r,
+                    g: led.g,
+                    b: led.b
+                };
+            }
+        }
+    }
+
+    let html = "";
+    for (let numLed = 1; numLed <= 30; numLed++) {
+        const info = etatParLed[numLed] || null;
+        const owner = info ? info.owner : null;
+        if (owner) {
+            const r = bornerRgb(info.r);
+            const g = bornerRgb(info.g);
+            const b = bornerRgb(info.b);
+            html += '<tr class="ligne-reservee">';
+            html += "<td>Poste " + owner + "</td>";
+            html += "<td>LED " + numLed + "</td>";
+            html += '<td><span class="voyant-couleur" style="background:rgb(' + r + ',' + g + ',' + b + ')"></span></td>';
+            html += '<td class="rgb-val">' + r + "</td>";
+            html += '<td class="rgb-val">' + g + "</td>";
+            html += '<td class="rgb-val">' + b + "</td>";
+            html += "</tr>";
+        } else {
+            html += "<tr>";
+            html += "<td>&nbsp;</td>";
+            html += "<td>LED " + numLed + "</td>";
+            html += '<td><span class="voyant-couleur voyant-vide"></span></td>';
+            html += "<td>&nbsp;</td>";
+            html += "<td>&nbsp;</td>";
+            html += "<td>&nbsp;</td>";
+            html += "</tr>";
+        }
+    }
+    document.getElementById("tableau").innerHTML = html;
+}
+
+setInterval(async function() {
+    if (!connecte || pollEnCours) return;
+    pollEnCours = true;
+    try {
+        const data = await appel("/api/teacher?action=state&code=" + encodeURIComponent(codeProf));
+        afficher(data, false);
+    } catch (e) {
+    } finally {
+        pollEnCours = false;
+    }
+}, 5000);
+</script>
+</body>
+</html>

@@ -1,3 +1,12 @@
+# ============================================================
+# SERVEUR HTTP SYNCHRONE POUR GALAXIA (VITTASCIENCE)
+#
+# Evolue pour reproduire le fonctionnement du serveur ESP32 :
+#   - reception des requetes GET et POST (en-tetes + corps)
+#   - decodage des parametres d'URL (style /api/...?a=b&c=d)
+#   - reponses HTML, JSON (ujson) et texte brut
+#   - une requete traitee par passage dans la boucle principale
+# ============================================================
 
 import socket
 import ujson
@@ -6,34 +15,20 @@ import gc
 
 class SERVER:
 
+    TAILLE_REQUETE_MAX = 8192
+
     def __init__(self):
 
         self.sta = None
         self.socketServer = None
         self.client = None
         self.client_ip = None
-        self.client_data = ""
         self.client_reset = True
 
-        self.html_page = ""
-        self.web_data_DB = {}
-
-        self.pending_variables = False
-        self.locked = False
-
-        # Valeurs par defaut
-        self.default_values = {
-            "Num_LED": 14,
-            "Rouge": 0,
-            "Vert": 0,
-            "Bleu": 0,
-            "Autorisation": 0
-        }
-
-        # Dernieres valeurs recues.
-        # Elles restent disponibles entre les requetes HTTP.
-        self.current_values = dict(self.default_values)
-
+        self.method = "GET"
+        self.path = "/"
+        self.params = {}
+        self.body = ""
 
     # ---------------------------------------------
     # FERMETURE DES CONNEXIONS
@@ -49,18 +44,18 @@ class SERVER:
             except Exception:
                 pass
 
-
     def closeClient(self, force=True):
 
         self._safe_close(self.client)
 
         self.client = None
         self.client_ip = None
-        self.client_data = ""
         self.client_reset = True
-        self.pending_variables = False
-        self.locked = False
 
+        self.method = "GET"
+        self.path = "/"
+        self.params = {}
+        self.body = ""
 
     def cleanup(self):
 
@@ -70,12 +65,11 @@ class SERVER:
 
         self.socketServer = None
 
-
     # ---------------------------------------------
     # DEMARRAGE DU SERVEUR
     # ---------------------------------------------
 
-    def start(self, sta=None, ip="0.0.0.0", port=80):
+    def start(self, sta=None, ip="0.0.0.0", port=80, backlog=8):
 
         self.cleanup()
         self.sta = sta
@@ -99,7 +93,7 @@ class SERVER:
                 pass
 
             self.socketServer.bind((ip, port))
-            self.socketServer.listen(2)
+            self.socketServer.listen(backlog)
             self.socketServer.settimeout(0.05)
 
             print("Serveur HTTP demarre sur", ip, port)
@@ -114,12 +108,66 @@ class SERVER:
 
             return False
 
+    # ---------------------------------------------
+    # DECODAGE URL ET PARAMETRES
+    # ---------------------------------------------
+
+    @staticmethod
+    def decoder_url(texte):
+
+        resultat = []
+        i = 0
+        n = len(texte)
+
+        while i < n:
+
+            c = texte[i]
+
+            if c == "+":
+                resultat.append(" ")
+
+            elif c == "%" and i + 2 < n:
+
+                try:
+                    resultat.append(chr(int(texte[i + 1:i + 3], 16)))
+                    i += 2
+
+                except Exception:
+                    resultat.append("%")
+
+            else:
+                resultat.append(c)
+
+            i += 1
+
+        return "".join(resultat)
+
+    def lire_parametres(self, texte):
+
+        parametres = {}
+
+        if not texte:
+            return parametres
+
+        for element in texte.split("&"):
+
+            if "=" in element:
+
+                cle, valeur = element.split("=", 1)
+
+                parametres[self.decoder_url(cle)] = self.decoder_url(valeur)
+
+            elif element:
+
+                parametres[self.decoder_url(element)] = ""
+
+        return parametres
 
     # ---------------------------------------------
     # RECEPTION D'UNE REQUETE HTTP
     # ---------------------------------------------
 
-    def waitingClient(self):
+    def receive_request(self):
 
         if self.socketServer is None:
             return False
@@ -128,46 +176,98 @@ class SERVER:
             return True
 
         try:
-
             client, address = self.socketServer.accept()
 
-            self.client = client
-            self.client_ip = address[0]
-            self.client_data = ""
-            self.client_reset = False
+        except OSError:
+            return False
 
-            self.client.settimeout(1.0)
+        except Exception as e:
+            print("Erreur accept :", e)
+            return False
+
+        self.client = client
+        self.client_ip = address[0]
+
+        try:
+
+            client.settimeout(1.0)
 
             data = b""
 
             while b"\r\n\r\n" not in data:
 
-                try:
-                    part = client.recv(512)
-
-                except OSError:
-                    break
+                part = client.recv(512)
 
                 if not part:
                     break
 
                 data += part
 
-                if len(data) >= 4096:
+                if len(data) >= self.TAILLE_REQUETE_MAX:
                     break
 
+            if not data:
+                self.closeClient(True)
+                return False
+
+            if b"\r\n\r\n" in data:
+                entete, corps = data.split(b"\r\n\r\n", 1)
+
+            else:
+                entete, corps = data, b""
+
+            lignes = entete.decode().split("\r\n")
+            demande = lignes[0].split(" ")
+
+            self.method = demande[0].upper() if demande else "GET"
+            cible = demande[1] if len(demande) > 1 else "/"
+
+            longueur = 0
+
+            for ligne in lignes[1:]:
+
+                if ligne[:15].lower() == "content-length:":
+
+                    try:
+                        longueur = int(ligne[15:].strip())
+
+                    except Exception:
+                        longueur = 0
+
+            if longueur > self.TAILLE_REQUETE_MAX:
+                longueur = self.TAILLE_REQUETE_MAX
+
+            while len(corps) < longueur:
+
+                part = client.recv(512)
+
+                if not part:
+                    break
+
+                corps += part
+
+            if longueur:
+                corps = corps[:longueur]
+
             try:
-                self.client_data = data.decode()
+                self.body = corps.decode()
 
             except Exception:
-                self.client_data = ""
+                self.body = ""
+
+            if "?" in cible:
+                chemin, query = cible.split("?", 1)
+
+            else:
+                chemin, query = cible, ""
+
+            self.path = chemin
+            self.params = self.lire_parametres(query)
+
+            if self.method == "POST" and self.body:
+                self.params.update(self.lire_parametres(self.body))
 
             return True
-
-        except OSError:
-
-            # Aucun navigateur connecte
-            return False
 
         except Exception as e:
 
@@ -177,47 +277,34 @@ class SERVER:
 
             return False
 
-
     # ---------------------------------------------
     # ENVOI HTTP
     # ---------------------------------------------
 
-    def sendHTTPSocket(self, data, type="html", status="200 OK"):
+    def send_response(self, contenu, type_contenu="text/html; charset=utf-8",
+                      status="200 OK"):
 
         if self.client is None:
             return False
 
         try:
 
-            if isinstance(data, str):
-                body = data.encode()
+            if isinstance(contenu, str):
+                body = contenu.encode("utf-8")
 
             else:
-                body = data
+                body = contenu
 
-            if type == "json":
-
-                content_type = "application/json; charset=utf-8"
-
-            elif type == "html":
-
-                content_type = "text/html; charset=utf-8"
-
-            else:
-
-                content_type = "text/plain; charset=utf-8"
-
-
-            header = (
+            entete = (
                 "HTTP/1.1 " + status + "\r\n"
-                "Content-Type: " + content_type + "\r\n"
+                "Content-Type: " + type_contenu + "\r\n"
                 "Content-Length: " + str(len(body)) + "\r\n"
                 "Connection: close\r\n"
                 "Cache-Control: no-store\r\n"
                 "\r\n"
-            ).encode()
+            ).encode("utf-8")
 
-            self.client.sendall(header)
+            self.client.sendall(entete)
 
             if body:
                 self.client.sendall(body)
@@ -230,263 +317,42 @@ class SERVER:
 
             return False
 
-
-    # ---------------------------------------------
-    # EXTRACTION DE LA LIGNE DE REQUETE
-    # ---------------------------------------------
-
-    def _get_request_path(self):
-
-        if not self.client_data:
-            return ""
+    def send_json(self, donnees, status="200 OK"):
 
         try:
-
-            first_line = self.client_data.split("\r\n")[0]
-            elements = first_line.split(" ")
-
-            if len(elements) >= 2:
-                return elements[1]
-
-        except Exception:
-            pass
-
-        return ""
-
-
-    # ---------------------------------------------
-    # MISE A JOUR DES VALEURS
-    # DEPUIS LE NAVIGATEUR
-    # ---------------------------------------------
-
-    def updateDataWithRequest(self):
-
-        path = self._get_request_path()
-
-        if not path:
-            return
-
-        if path.startswith("/"):
-            path = path[1:]
-
-        path = path.split("?")[0]
-
-        if "=" not in path:
-            return
-
-        try:
-
-            key, value = path.split("=", 1)
-
-            if key not in self.default_values:
-                return
-
-            value = int(float(value))
-
-            if key == "Num_LED":
-
-                value = max(0, min(29, value))
-
-            elif key == "Autorisation":
-
-                value = max(0, min(1, value))
-
-            else:
-
-                value = max(0, min(255, value))
-
-
-            # Mise a jour des valeurs du navigateur
-            if self.client_ip not in self.web_data_DB:
-
-                self.web_data_DB[self.client_ip] = dict(
-                    self.default_values
-                )
-
-            self.web_data_DB[self.client_ip][key] = value
-
-            # Memorisation globale de la derniere valeur recue
-            self.current_values[key] = value
+            return self.send_response(
+                ujson.dumps(donnees),
+                "application/json; charset=utf-8",
+                status
+            )
 
         except Exception as e:
 
-            print("Erreur mise a jour curseur :", e)
+            print("Erreur envoi JSON :", e)
 
-
-    # ---------------------------------------------
-    # MISE A JOUR DU SWITCH
-    # ---------------------------------------------
-
-    def updateSwitchState(self, element_id, value):
-
-        if self.client_ip is not None:
-
-            if self.client_ip not in self.web_data_DB:
-
-                self.web_data_DB[self.client_ip] = dict(
-                    self.default_values
-                )
-
-            self.web_data_DB[self.client_ip][element_id] = value
-
-        self.current_values[element_id] = value
-
-
-    # ---------------------------------------------
-    # LECTURE D'UNE VALEUR
-    # ---------------------------------------------
-
-    def getValueById(self, element_id):
-
-        if element_id not in self.default_values:
-            return 0
-
-        # Retourne toujours la derniere valeur memorisee,
-        # meme lorsqu'aucun client HTTP n'est connecte.
-        return self.current_values.get(
-            element_id,
-            self.default_values[element_id]
-        )
-
-
-    # ---------------------------------------------
-    # TRAITEMENT DES REQUETES
-    # ---------------------------------------------
-
-    def manageSocket(self, cmd=None, variables=None):
-
-        if self.client is None:
             return False
 
-        path = self._get_request_path()
+    def send_html(self, page, status="200 OK"):
 
+        return self.send_response(page, "text/html; charset=utf-8", status)
 
-        # Demande de variables du navigateur
-        if path.startswith("/requestVariables"):
+    def send_text(self, texte, status="200 OK"):
 
-            self.pending_variables = True
-
-            return True
-
-
-        # Modification d'un curseur ou du switch
-        if "=" in path:
-
-            self.updateDataWithRequest()
-
-            self.sendHTTPSocket(
-                "",
-                "text",
-                "204 No Content"
-            )
-
-            return True
-
-
-        # Demande de la page principale
-        if path == "/" or path.startswith("/?"):
-
-            if self.html_page:
-
-                self.sendHTTPSocket(
-                    self.html_page,
-                    "html",
-                    "200 OK"
-                )
-
-            else:
-
-                self.sendHTTPSocket(
-                    "Page HTML non configuree",
-                    "text",
-                    "500 Internal Server Error"
-                )
-
-            return True
-
-
-        # Favicon
-        if path.startswith("/favicon.ico"):
-
-            self.sendHTTPSocket(
-                "",
-                "text",
-                "204 No Content"
-            )
-
-            return True
-
-
-        # Requete inconnue
-        self.sendHTTPSocket(
-            "Not Found",
-            "text",
-            "404 Not Found"
-        )
-
-        return True
-
+        return self.send_response(texte, "text/plain; charset=utf-8", status)
 
     # ---------------------------------------------
-    # FONCTIONS UTILISEES PAR MAIN.PY
+    # UTILITAIRES
     # ---------------------------------------------
-
-    def sendHtmlPage(self, wait=True):
-
-        if self.client is not None:
-            return
-
-        if not self.waitingClient():
-            return
-
-        self.manageSocket()
-
-
-    def sendVariables(self, variables):
-
-        if self.client is None:
-            return
-
-        if not self.pending_variables:
-            return
-
-        try:
-
-            payload = ujson.dumps(variables)
-
-            self.sendHTTPSocket(
-                payload,
-                "json",
-                "200 OK"
-            )
-
-        except Exception as e:
-
-            print("Erreur envoi variables :", e)
-
-
-    def getClientData(self, close=False):
-
-        data = self.client_data
-
-        if close:
-            self.closeClient(True)
-
-        return data
-
 
     def getClientIp(self):
 
         return self.client_ip
 
+    def getClientData(self, close=False):
 
-    def sendDataToClient(self, data):
+        data = self.body
 
-        return self.sendHTTPSocket(data, "text")
+        if close:
+            self.closeClient(True)
 
-
-    def addCodeIntoHtml(self, code, position=None):
-
-        if code:
-
-            self.html_page += str(code)
+        return data
