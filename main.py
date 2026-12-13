@@ -363,6 +363,13 @@ while True:
                 + "s RAM:" + str(gc.mem_free())
             )
             dernier_diagnostic = utime.ticks_ms()
+            try:
+                if gc.mem_free() < 4000:
+                    print("RAM critique, redemarrage de securite")
+                    utime.sleep_ms(300)
+                    machine.reset()
+            except Exception:
+                pass
 
         surveiller_wifi()
 

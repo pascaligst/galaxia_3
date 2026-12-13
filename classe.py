@@ -31,6 +31,17 @@ students_locked = False
 rainbow_mode = False
 rainbow_colors = None
 
+_etat_leds_cache = None
+_etat_leds_reservees_cache = None
+_prof_cache = None
+
+
+def marquer_etat_modifie():
+    global _etat_leds_cache, _etat_leds_reservees_cache, _prof_cache
+    _etat_leds_cache = None
+    _etat_leds_reservees_cache = None
+    _prof_cache = None
+
 
 def entier(valeur, minimum, maximum, defaut=0):
     try:
@@ -136,6 +147,12 @@ def json_chaine(texte):
 
 
 def etat_leds_json_str(seulement_reservees=False):
+    global _etat_leds_cache, _etat_leds_reservees_cache
+    if seulement_reservees:
+        if _etat_leds_reservees_cache is not None:
+            return _etat_leds_reservees_cache
+    elif _etat_leds_cache is not None:
+        return _etat_leds_cache
     parties = []
     for i in range(NB_LED):
         if seulement_reservees and led_lock_owner[i] is None:
@@ -149,7 +166,12 @@ def etat_leds_json_str(seulement_reservees=False):
             ',"b":' + str(led_b[i]) +
             ',"on":' + json_booleen(led_on[i] == 1) + '}'
         )
-    return "[" + ",".join(parties) + "]"
+    resultat = "[" + ",".join(parties) + "]"
+    if seulement_reservees:
+        _etat_leds_reservees_cache = resultat
+    else:
+        _etat_leds_cache = resultat
+    return resultat
 
 
 def reponse_state_eleve(poste):
@@ -163,6 +185,9 @@ def reponse_state_eleve(poste):
 
 
 def reponse_state_prof():
+    global _prof_cache
+    if _prof_cache is not None:
+        return _prof_cache
     couleurs = obtenir_couleurs()
     parties = []
     for c in couleurs:
@@ -172,7 +197,7 @@ def reponse_state_prof():
             ',"g":' + str(c["g"]) +
             ',"b":' + str(c["b"]) + '}'
         )
-    return (
+    texte = (
         '{"ok":true,"global_enabled":' + json_booleen(global_enabled) +
         ',"locked":' + json_booleen(students_locked) +
         ',"rainbow":' + json_booleen(rainbow_mode) +
@@ -181,6 +206,8 @@ def reponse_state_prof():
         ',"nb_leds":' + str(total_leds_reservees()) +
         ',"leds":' + etat_leds_json_str(True) + '}'
     )
+    _prof_cache = texte.encode("utf-8")
+    return _prof_cache
 
 
 def total_leds_reservees():
@@ -194,6 +221,7 @@ def total_leds_reservees():
 def liberer_led(index):
     if index < 0 or index >= NB_LED:
         return
+    marquer_etat_modifie()
     led_lock_owner[index] = None
     led_r[index] = 0
     led_g[index] = 0
@@ -246,12 +274,15 @@ def reserver_poste(poste, identifiant):
             del clients[ancien_poste]
             break
     clients[poste] = {"id": identifiant}
+    marquer_etat_modifie()
     return True, "Connexion au poste " + poste + " reussie"
 
 
 def traiter_api_eleve(action, params):
     poste = str(params.get("station", ""))
     identifiant = params.get("id", "")
+    if action != "state":
+        marquer_etat_modifie()
 
     if action == "claim":
         ok, message = reserver_poste(poste, identifiant)
@@ -363,6 +394,9 @@ def traiter_api_professeur(params):
 
     code = params.get("code", "")
     action = params.get("action", "state")
+
+    if action != "state":
+        marquer_etat_modifie()
 
     if code != CODE_PROF:
         return {"ok": False, "message": "Code incorrect"}, "403 Forbidden"

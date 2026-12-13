@@ -311,7 +311,7 @@ class SERVER:
 
     def send_json(self, donnees, status="200 OK"):
         try:
-            if isinstance(donnees, str):
+            if isinstance(donnees, (str, bytes)):
                 return self.send_response(
                     donnees,
                     "application/json; charset=utf-8",
