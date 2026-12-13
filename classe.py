@@ -11,17 +11,6 @@ MAX_LEDS_PAR_POSTE = 2
 MAX_COULEURS_ARC_EN_CIEL = 30
 CODE_PROF = "2468"
 
-COULEURS_DEFAUT = (
-    (255, 0, 0), (255, 51, 0), (255, 102, 0), (255, 153, 0),
-    (255, 204, 0), (255, 255, 0), (204, 255, 0), (153, 255, 0),
-    (102, 255, 0), (51, 255, 0), (0, 255, 0), (0, 255, 51),
-    (0, 255, 102), (0, 255, 153), (0, 255, 204), (0, 255, 255),
-    (0, 204, 255), (0, 153, 255), (0, 102, 255), (0, 51, 255),
-    (0, 0, 255), (51, 0, 255), (102, 0, 255), (153, 0, 255),
-    (204, 0, 255), (255, 0, 255), (255, 0, 204), (255, 0, 153),
-    (255, 0, 102), (255, 0, 51),
-)
-
 # Mettre False pour tester le serveur sans piloter le bandeau
 BANDEAU_ACTIF = True
 
@@ -77,10 +66,26 @@ def nettoyer_nom_couleur(nom, defaut):
 
 
 def couleurs_par_defaut():
-    return [
-        {"nom": "LED " + str(i + 1), "r": c[0], "g": c[1], "b": c[2]}
-        for i, c in enumerate(COULEURS_DEFAUT)
-    ]
+    resultat = []
+    for i in range(NB_POSTES):
+        h = i * 12
+        zone = h // 60
+        reste = (h % 60) * 255 // 60
+        inv = 255 - reste
+        if zone == 0:
+            r, g, b = 255, reste, 0
+        elif zone == 1:
+            r, g, b = inv, 255, 0
+        elif zone == 2:
+            r, g, b = 0, 255, reste
+        elif zone == 3:
+            r, g, b = 0, inv, 255
+        elif zone == 4:
+            r, g, b = reste, 0, 255
+        else:
+            r, g, b = 255, 0, inv
+        resultat.append({"nom": "LED " + str(i + 1), "r": r, "g": g, "b": b})
+    return resultat
 
 
 def obtenir_couleurs():
@@ -93,7 +98,6 @@ def obtenir_couleurs():
 def actualiser_bandeau():
     if not BANDEAU_ACTIF:
         return
-    print("BANDEAU : mise a jour...")
     if rainbow_mode and global_enabled:
         couleurs = obtenir_couleurs()
         n = len(couleurs)
@@ -110,7 +114,6 @@ def actualiser_bandeau():
         bandeau.write()
     except Exception as e:
         print("Erreur bandeau :", e)
-    print("BANDEAU : ok")
 
 
 def nombre_leds_poste(poste):
@@ -280,7 +283,6 @@ def traiter_api_eleve(action, params):
         champ = params.get("field", "")
         valeur = params.get("value", "")
         proprietaire = led_lock_owner[index_led]
-        print("SET poste", poste, "led", index_led + 1, champ, valeur)
 
         if champ == "on":
             if valeur == "1":

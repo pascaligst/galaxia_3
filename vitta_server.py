@@ -44,6 +44,18 @@ class SERVER:
         self.params = {}
         self.body = ""
 
+    def attendre_fermeture(self, delai_ms=300):
+        if self.client is None:
+            return
+        try:
+            poll = select.poll()
+            poll.register(self.client, select.POLLIN)
+            if poll.poll(delai_ms):
+                self.client.recv(16)
+        except Exception:
+            pass
+        self.closeClient(True)
+
     def cleanup(self):
         self.closeClient(True)
         self._safe_close(self.socketServer)

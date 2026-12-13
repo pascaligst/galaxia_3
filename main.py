@@ -234,26 +234,15 @@ def afficher_ecran(titre, lignes):
 
 
 def afficher_etat():
-    try:
-        ram = str(gc.mem_free() // 1024) + "K"
-    except Exception:
-        ram = "?"
-    t = utime.ticks_diff(utime.ticks_ms(), demarrage) // 5000 * 5
-    etat = "RAM:" + ram + " T:" + str(t) + "s BOOT:" + str(nombre_demarrages)
     if mode_reseau == "STA":
         afficher_ecran(
             "GALAXIA",
-            ["Eleve / - Prof /prof", "IP : " + adresse_ip, etat]
+            ["Eleve / - Prof /prof", "IP : " + adresse_ip]
         )
     else:
         afficher_ecran(
             "MODE AP",
-            [
-                "SSID : " + SSID_AP,
-                adresse_ip,
-                "Config : /wifi",
-                etat
-            ]
+            ["SSID : " + SSID_AP, adresse_ip, "Config : /wifi"]
         )
 
 
@@ -336,14 +325,22 @@ except Exception:
 
 derniere_maj_ecran = utime.ticks_ms()
 dernier_nettoyage = utime.ticks_ms()
+dernier_diagnostic = utime.ticks_ms()
 
 while True:
     try:
         if server.receive_request():
-            print("REQ", server.path)
             traiter_requete()
-            server.closeClient(True)
+            server.attendre_fermeture()
             gc.collect()
+
+        if utime.ticks_diff(utime.ticks_ms(), dernier_diagnostic) > 30000:
+            print(
+                "ETAT BOOT:" + str(nombre_demarrages)
+                + " T:" + str(utime.ticks_diff(utime.ticks_ms(), demarrage) // 1000)
+                + "s RAM:" + str(gc.mem_free())
+            )
+            dernier_diagnostic = utime.ticks_ms()
 
         surveiller_wifi()
 
