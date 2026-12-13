@@ -1,12 +1,6 @@
-# ============================================================
-# SERVEUR HTTP SYNCHRONE POUR GALAXIA (VITTASCIENCE)
-#
-# Evolue pour reproduire le fonctionnement du serveur ESP32 :
-#   - reception des requetes GET et POST (en-tetes + corps)
-#   - decodage des parametres d'URL (style /api/...?a=b&c=d)
-#   - reponses HTML, JSON (ujson) et texte brut
-#   - une requete traitee par passage dans la boucle principale
-# ============================================================
+# Serveur HTTP synchrone pour Galaxia (Vittascience).
+# GET/POST, parametres d'URL decodes, reponses HTML/JSON/texte,
+# streaming des fichiers HTML depuis la carte (economie RAM).
 
 import socket
 import ujson
@@ -19,7 +13,6 @@ class SERVER:
     TAILLE_REQUETE_MAX = 4096
 
     def __init__(self):
-
         self.sta = None
         self.socketServer = None
         self.client = None
@@ -31,157 +24,96 @@ class SERVER:
         self.params = {}
         self.body = ""
 
-    # ---------------------------------------------
-    # FERMETURE DES CONNEXIONS
-    # ---------------------------------------------
-
     def _safe_close(self, sock):
-
         if sock is not None:
-
             try:
                 sock.close()
-
             except Exception:
                 pass
 
     def closeClient(self, force=True):
-
         self._safe_close(self.client)
-
         self.client = None
         self.client_ip = None
         self.client_reset = True
-
         self.method = "GET"
         self.path = "/"
         self.params = {}
         self.body = ""
 
     def cleanup(self):
-
         self.closeClient(True)
-
         self._safe_close(self.socketServer)
-
         self.socketServer = None
 
-    # ---------------------------------------------
-    # DEMARRAGE DU SERVEUR
-    # ---------------------------------------------
-
     def start(self, sta=None, ip="0.0.0.0", port=80, backlog=8):
-
         self.cleanup()
         self.sta = sta
-
         try:
-
             self.socketServer = socket.socket(
                 socket.AF_INET,
                 socket.SOCK_STREAM
             )
-
             try:
-
                 self.socketServer.setsockopt(
                     socket.SOL_SOCKET,
                     socket.SO_REUSEADDR,
                     1
                 )
-
             except Exception:
                 pass
-
             self.socketServer.bind((ip, port))
             self.socketServer.listen(backlog)
             self.socketServer.settimeout(0.05)
-
             print("Serveur HTTP demarre sur", ip, port)
-
             return True
-
         except Exception as e:
-
             print("Erreur demarrage serveur :", e)
-
             self.cleanup()
-
             return False
-
-    # ---------------------------------------------
-    # DECODAGE URL ET PARAMETRES
-    # ---------------------------------------------
 
     @staticmethod
     def decoder_url(texte):
-
         resultat = []
         i = 0
         n = len(texte)
-
         while i < n:
-
             c = texte[i]
-
             if c == "+":
                 resultat.append(" ")
-
             elif c == "%" and i + 2 < n:
-
                 try:
                     resultat.append(chr(int(texte[i + 1:i + 3], 16)))
                     i += 2
-
                 except Exception:
                     resultat.append("%")
-
             else:
                 resultat.append(c)
-
             i += 1
-
         return "".join(resultat)
 
     def lire_parametres(self, texte):
-
         parametres = {}
-
         if not texte:
             return parametres
-
         for element in texte.split("&"):
-
             if "=" in element:
-
                 cle, valeur = element.split("=", 1)
-
                 parametres[self.decoder_url(cle)] = self.decoder_url(valeur)
-
             elif element:
-
                 parametres[self.decoder_url(element)] = ""
-
         return parametres
 
-    # ---------------------------------------------
-    # RECEPTION D'UNE REQUETE HTTP
-    # ---------------------------------------------
-
     def receive_request(self):
-
         if self.socketServer is None:
             return False
-
         if self.client is not None:
             return True
 
         try:
             client, address = self.socketServer.accept()
-
         except OSError:
             return False
-
         except Exception as e:
             print("Erreur accept :", e)
             return False
@@ -190,20 +122,14 @@ class SERVER:
         self.client_ip = address[0]
 
         try:
-
             client.settimeout(1.0)
 
-            data = b""
-
+            data = bytearray()
             while b"\r\n\r\n" not in data:
-
                 part = client.recv(512)
-
                 if not part:
                     break
-
-                data += part
-
+                data.extend(part)
                 if len(data) >= self.TAILLE_REQUETE_MAX:
                     break
 
@@ -213,7 +139,6 @@ class SERVER:
 
             if b"\r\n\r\n" in data:
                 entete, corps = data.split(b"\r\n\r\n", 1)
-
             else:
                 entete, corps = data, b""
 
@@ -224,14 +149,10 @@ class SERVER:
             cible = demande[1] if len(demande) > 1 else "/"
 
             longueur = 0
-
             for ligne in lignes[1:]:
-
                 if ligne[:15].lower() == "content-length:":
-
                     try:
                         longueur = int(ligne[15:].strip())
-
                     except Exception:
                         longueur = 0
 
@@ -239,12 +160,9 @@ class SERVER:
                 longueur = self.TAILLE_REQUETE_MAX
 
             while len(corps) < longueur:
-
                 part = client.recv(512)
-
                 if not part:
                     break
-
                 corps += part
 
             if longueur:
@@ -252,13 +170,11 @@ class SERVER:
 
             try:
                 self.body = corps.decode()
-
             except Exception:
                 self.body = ""
 
             if "?" in cible:
                 chemin, query = cible.split("?", 1)
-
             else:
                 chemin, query = cible, ""
 
@@ -271,28 +187,17 @@ class SERVER:
             return True
 
         except Exception as e:
-
             print("Erreur reception client :", e)
-
             self.closeClient(True)
-
             return False
-
-    # ---------------------------------------------
-    # ENVOI HTTP
-    # ---------------------------------------------
 
     def send_response(self, contenu, type_contenu="text/html; charset=utf-8",
                       status="200 OK"):
-
         if self.client is None:
             return False
-
         try:
-
             if isinstance(contenu, str):
                 body = contenu.encode("utf-8")
-
             else:
                 body = contenu
 
@@ -306,56 +211,40 @@ class SERVER:
             ).encode("utf-8")
 
             self.client.sendall(entete)
-
             if body:
                 self.client.sendall(body)
-
             return True
-
         except Exception as e:
-
             print("Erreur envoi HTTP :", e)
-
             return False
 
     def send_json(self, donnees, status="200 OK"):
-
         try:
             return self.send_response(
                 ujson.dumps(donnees),
                 "application/json; charset=utf-8",
                 status
             )
-
         except Exception as e:
-
             print("Erreur envoi JSON :", e)
-
             return False
 
     def send_html(self, page, status="200 OK"):
-
         return self.send_response(page, "text/html; charset=utf-8", status)
 
     def send_text(self, texte, status="200 OK"):
-
         return self.send_response(texte, "text/plain; charset=utf-8", status)
 
     def send_file(self, chemin, type_contenu="text/html; charset=utf-8",
                   status="200 OK"):
-
         if self.client is None:
             return False
-
         try:
-
             taille = os.stat(chemin)[6]
-
         except Exception:
             return False
 
         try:
-
             entete = (
                 "HTTP/1.1 " + status + "\r\n"
                 "Content-Type: " + type_contenu + "\r\n"
@@ -364,55 +253,25 @@ class SERVER:
                 "Cache-Control: no-store\r\n"
                 "\r\n"
             ).encode("utf-8")
-
             self.client.sendall(entete)
-
         except Exception as e:
-
             print("Erreur envoi fichier :", e)
-
             return False
 
         try:
-
             with open(chemin, "rb") as fichier:
-
                 while True:
-
                     morceau = fichier.read(512)
-
                     if not morceau:
                         break
-
                     self.client.sendall(morceau)
-
         except Exception as e:
-
             print("Erreur envoi fichier :", e)
 
         return True
 
     def envoyer_page(self, nom_fichier,
                      secours="<h1>Page indisponible</h1>"):
-
         if self.send_file(nom_fichier):
             return True
-
         return self.send_html(secours)
-
-    # ---------------------------------------------
-    # UTILITAIRES
-    # ---------------------------------------------
-
-    def getClientIp(self):
-
-        return self.client_ip
-
-    def getClientData(self, close=False):
-
-        data = self.body
-
-        if close:
-            self.closeClient(True)
-
-        return data
