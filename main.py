@@ -266,10 +266,18 @@ def afficher_etat():
             lignes.append(motif_redemarrage)
         afficher_ecran("GALAXIA", lignes)
     else:
-        afficher_ecran(
-            "MODE AP",
-            ["SSID : " + SSID_AP, adresse_ip, "Config : /wifi"]
-        )
+        lignes = ["SSID : " + SSID_AP, adresse_ip]
+        if wifi_config is None:
+            lignes.append("wifi.json ILLISIBLE")
+        else:
+            lignes.append("wifi.json lue ( ssid " + wifi_config["ssid"] + ")")
+        try:
+            essid_reel = ap.config("essid")
+            if essid_reel and essid_reel != SSID_AP:
+                lignes.append("AP reel : " + essid_reel)
+        except Exception:
+            pass
+        afficher_ecran("MODE AP", lignes)
 
 
 def traiter_requete():
