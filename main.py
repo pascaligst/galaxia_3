@@ -22,6 +22,17 @@ import gc
 from vitta_server import SERVER
 from classe import *
 
+wdt = None
+
+
+def nourrir_watchdog():
+    global wdt
+    if wdt is not None:
+        try:
+            wdt.feed()
+        except Exception:
+            pass
+
 try:
     import esp
     esp.osdebug(None)
@@ -119,6 +130,7 @@ def connecter_wifi(ssid=None, password=None):
             if utime.ticks_diff(utime.ticks_ms(), debut) > DELAI_CONNEXION_WIFI * 1000:
                 break
             utime.sleep_ms(300)
+            nourrir_watchdog()
         if sta.isconnected():
             adresse_ip = sta.ifconfig()[0]
             mode_reseau = "STA"
@@ -319,6 +331,12 @@ reinitialiser_affichage()
 print("Serveur Web pret : http://" + adresse_ip)
 
 try:
+    wdt = machine.WDT(timeout=6000)
+    wdt.feed()
+except Exception:
+    wdt = None
+
+try:
     led.set_colors(255, 153, 255)
 except Exception:
     pass
@@ -329,6 +347,8 @@ dernier_diagnostic = utime.ticks_ms()
 
 while True:
     try:
+        nourrir_watchdog()
+
         if server.receive_request():
             print("R", server.path[:40])
             traiter_requete()

@@ -261,7 +261,6 @@ class SERVER:
         if self.client is None:
             return False
         try:
-            self.client.settimeout(3.0)
             if isinstance(contenu, str):
                 body = contenu.encode("utf-8")
             else:
@@ -276,13 +275,39 @@ class SERVER:
                 "\r\n"
             ).encode("utf-8")
 
-            self.client.sendall(entete)
-            if body:
-                self.client.sendall(body)
-            return True
+            ok = self._envoyer_tout(entete)
+            if ok and body:
+                ok = self._envoyer_tout(body)
+            if not ok:
+                print("Erreur envoi HTTP : timeout")
+            return ok
         except Exception as e:
             print("Erreur envoi HTTP :", e)
             return False
+
+    def _envoyer_tout(self, donnees, delai_ms=3000):
+        poll = select.poll()
+        poll.register(self.client, select.POLLOUT)
+        vue = memoryview(donnees)
+        total = len(donnees)
+        envoye = 0
+        debut = utime.ticks_ms()
+        while envoye < total:
+            reste = delai_ms - utime.ticks_diff(utime.ticks_ms(), debut)
+            if reste <= 0:
+                return False
+            attente = reste if reste < 100 else 100
+            if not poll.poll(attente):
+                continue
+            try:
+                octets = self.client.send(vue[envoye:envoye + 512])
+                if octets:
+                    envoye += octets
+            except OSError as e:
+                if e.args and e.args[0] == 11:
+                    continue
+                return False
+        return True
 
     def send_json(self, donnees, status="200 OK"):
         try:
@@ -317,11 +342,6 @@ class SERVER:
             return False
 
         try:
-            self.client.settimeout(3.0)
-        except Exception:
-            pass
-
-        try:
             entete = (
                 "HTTP/1.1 " + status + "\r\n"
                 "Content-Type: " + type_contenu + "\r\n"
@@ -330,7 +350,9 @@ class SERVER:
                 "Cache-Control: no-store\r\n"
                 "\r\n"
             ).encode("utf-8")
-            self.client.sendall(entete)
+            if not self._envoyer_tout(entete):
+                print("Erreur envoi fichier : timeout")
+                return False
         except Exception as e:
             print("Erreur envoi fichier :", e)
             return False
@@ -341,7 +363,9 @@ class SERVER:
                     morceau = fichier.read(512)
                     if not morceau:
                         break
-                    self.client.sendall(morceau)
+                    if not self._envoyer_tout(morceau):
+                        print("Erreur envoi fichier : timeout")
+                        return False
         except Exception as e:
             print("Erreur envoi fichier :", e)
 
