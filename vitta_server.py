@@ -49,7 +49,21 @@ class SERVER:
         self.params = {}
         self.body = ""
 
-    def attendre_fermeture(self, delai_ms=150):
+    def fermer_par_rst(self):
+        if self.client is None:
+            return
+        try:
+            import struct
+            self.client.setsockopt(
+                socket.SOL_SOCKET,
+                socket.SO_LINGER,
+                struct.pack("ii", 1, 0)
+            )
+        except Exception:
+            pass
+        self.closeClient(True)
+
+    def attendre_fermeture(self, delai_ms=400):
         if self.client is None:
             return
         try:
@@ -261,7 +275,7 @@ class SERVER:
         except Exception as e:
             if DEBUG:
                 print("Erreur reception client :", e)
-            self.closeClient(True)
+            self.fermer_par_rst()
             return False
 
     def send_response(self, contenu, type_contenu="text/html; charset=utf-8",
@@ -283,9 +297,10 @@ class SERVER:
                 "\r\n"
             ).encode("utf-8")
 
-            ok = self._envoyer_tout(entete)
+            echeance = utime.ticks_ms() + 3000
+            ok = self._envoyer_tout(entete, echeance)
             if ok and body:
-                ok = self._envoyer_tout(body)
+                ok = self._envoyer_tout(body, echeance)
             if not ok:
                 if DEBUG:
                     print("Erreur envoi HTTP : timeout")
@@ -295,15 +310,14 @@ class SERVER:
                 print("Erreur envoi HTTP :", e)
             return False
 
-    def _envoyer_tout(self, donnees, delai_ms=3000):
+    def _envoyer_tout(self, donnees, echeance):
         poll = select.poll()
         poll.register(self.client, select.POLLOUT)
         vue = memoryview(donnees)
         total = len(donnees)
         envoye = 0
-        debut = utime.ticks_ms()
         while envoye < total:
-            reste = delai_ms - utime.ticks_diff(utime.ticks_ms(), debut)
+            reste = utime.ticks_diff(echeance, utime.ticks_ms())
             if reste <= 0:
                 return False
             attente = reste if reste < 100 else 100
@@ -361,7 +375,8 @@ class SERVER:
                 "Cache-Control: no-store\r\n"
                 "\r\n"
             ).encode("utf-8")
-            if not self._envoyer_tout(entete):
+            echeance = utime.ticks_ms() + 4000
+            if not self._envoyer_tout(entete, echeance):
                 if DEBUG:
                     print("Erreur envoi fichier : timeout")
                 return False
@@ -376,11 +391,13 @@ class SERVER:
                     morceau = fichier.read(512)
                     if not morceau:
                         break
-                    if not self._envoyer_tout(morceau):
-                        print("Erreur envoi fichier : timeout")
+                    if not self._envoyer_tout(morceau, echeance):
+                        if DEBUG:
+                            print("Erreur envoi fichier : timeout")
                         return False
         except Exception as e:
-            print("Erreur envoi fichier :", e)
+            if DEBUG:
+                print("Erreur envoi fichier :", e)
 
         return True
 

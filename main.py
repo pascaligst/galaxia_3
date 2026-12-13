@@ -18,6 +18,7 @@ import machine
 import network
 import utime
 import ujson
+import os
 import gc
 from vitta_server import SERVER
 from classe import *
@@ -26,10 +27,23 @@ DEBUG = False
 
 wdt = None
 
+motif_redemarrage = ""
+try:
+    os.stat("redemarrage_oom.txt")
+    motif_redemarrage = "RAM saturee"
+    os.remove("redemarrage_oom.txt")
+except OSError:
+    pass
+try:
+    if not motif_redemarrage and machine.reset_reason() == machine.WDT_RESET:
+        motif_redemarrage = "Gel (watchdog)"
+except Exception:
+    pass
+
 
 def log(*args):
     if DEBUG:
-        log(*args)
+        print(*args)
 
 
 def nourrir_watchdog():
@@ -255,10 +269,10 @@ def afficher_ecran(titre, lignes):
 
 def afficher_etat():
     if mode_reseau == "STA":
-        afficher_ecran(
-            "GALAXIA",
-            ["Eleve / - Prof /prof", "IP : " + adresse_ip]
-        )
+        lignes = ["Eleve / - Prof /prof", "IP : " + adresse_ip]
+        if motif_redemarrage:
+            lignes.append(motif_redemarrage)
+        afficher_ecran("GALAXIA", lignes)
     else:
         afficher_ecran(
             "MODE AP",
@@ -353,7 +367,7 @@ while True:
 
         if wdt is None and utime.ticks_diff(utime.ticks_ms(), demarrage) > 20000:
             try:
-                wdt = machine.WDT(timeout=6000)
+                wdt = machine.WDT(timeout=8000)
                 wdt.feed()
             except Exception:
                 wdt = False
@@ -375,6 +389,10 @@ while True:
             try:
                 if gc.mem_free() < 4000:
                     log("RAM critique, redemarrage de securite")
+                    try:
+                        open("redemarrage_oom.txt", "w").write("1")
+                    except Exception:
+                        pass
                     utime.sleep_ms(300)
                     machine.reset()
             except Exception:
