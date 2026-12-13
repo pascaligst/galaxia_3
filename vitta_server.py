@@ -10,12 +10,13 @@
 
 import socket
 import ujson
+import os
 import gc
 
 
 class SERVER:
 
-    TAILLE_REQUETE_MAX = 8192
+    TAILLE_REQUETE_MAX = 4096
 
     def __init__(self):
 
@@ -339,6 +340,65 @@ class SERVER:
     def send_text(self, texte, status="200 OK"):
 
         return self.send_response(texte, "text/plain; charset=utf-8", status)
+
+    def send_file(self, chemin, type_contenu="text/html; charset=utf-8",
+                  status="200 OK"):
+
+        if self.client is None:
+            return False
+
+        try:
+
+            taille = os.stat(chemin)[6]
+
+        except Exception:
+            return False
+
+        try:
+
+            entete = (
+                "HTTP/1.1 " + status + "\r\n"
+                "Content-Type: " + type_contenu + "\r\n"
+                "Content-Length: " + str(taille) + "\r\n"
+                "Connection: close\r\n"
+                "Cache-Control: no-store\r\n"
+                "\r\n"
+            ).encode("utf-8")
+
+            self.client.sendall(entete)
+
+        except Exception as e:
+
+            print("Erreur envoi fichier :", e)
+
+            return False
+
+        try:
+
+            with open(chemin, "rb") as fichier:
+
+                while True:
+
+                    morceau = fichier.read(512)
+
+                    if not morceau:
+                        break
+
+                    self.client.sendall(morceau)
+
+        except Exception as e:
+
+            print("Erreur envoi fichier :", e)
+
+        return True
+
+    def envoyer_page(self, nom_fichier,
+                     secours="<h1>Page indisponible</h1>"):
+
+        if self.send_file(nom_fichier):
+            return True
+
+        return self.send_html(secours)
 
     # ---------------------------------------------
     # UTILITAIRES
