@@ -22,7 +22,13 @@ COULEURS_DEFAUT = (
     (255, 0, 102), (255, 0, 51),
 )
 
-bandeau = neopixel.NeoPixel(Pin(2, Pin.OUT), NB_LED)
+# Mettre False pour tester le serveur sans piloter le bandeau
+BANDEAU_ACTIF = True
+
+if BANDEAU_ACTIF:
+    bandeau = neopixel.NeoPixel(Pin(2, Pin.OUT), NB_LED)
+else:
+    bandeau = None
 
 clients = {}
 led_lock_owner = [None] * NB_LED
@@ -85,20 +91,26 @@ def obtenir_couleurs():
 
 
 def actualiser_bandeau():
+    if not BANDEAU_ACTIF:
+        return
+    print("BANDEAU : mise a jour...")
     if rainbow_mode and global_enabled:
         couleurs = obtenir_couleurs()
         n = len(couleurs)
         for i in range(NB_LED):
             c = couleurs[i % n]
             bandeau[i] = (c["r"], c["g"], c["b"])
+    else:
+        for i in range(NB_LED):
+            if global_enabled and led_on[i]:
+                bandeau[i] = (led_r[i], led_g[i], led_b[i])
+            else:
+                bandeau[i] = (0, 0, 0)
+    try:
         bandeau.write()
-        return
-    for i in range(NB_LED):
-        if global_enabled and led_on[i]:
-            bandeau[i] = (led_r[i], led_g[i], led_b[i])
-        else:
-            bandeau[i] = (0, 0, 0)
-    bandeau.write()
+    except Exception as e:
+        print("Erreur bandeau :", e)
+    print("BANDEAU : ok")
 
 
 def nombre_leds_poste(poste):
@@ -268,6 +280,7 @@ def traiter_api_eleve(action, params):
         champ = params.get("field", "")
         valeur = params.get("value", "")
         proprietaire = led_lock_owner[index_led]
+        print("SET poste", poste, "led", index_led + 1, champ, valeur)
 
         if champ == "on":
             if valeur == "1":

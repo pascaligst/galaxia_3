@@ -215,10 +215,15 @@ def afficher_ecran(titre, lignes):
 
 
 def afficher_etat():
+    ram = ""
+    try:
+        ram = "RAM : " + str(gc.mem_free())
+    except Exception:
+        pass
     if mode_reseau == "STA":
         afficher_ecran(
             "GALAXIA",
-            ["Eleve : /", "Prof : /prof", "IP : " + adresse_ip]
+            ["Eleve : /", "Prof : /prof", "IP : " + adresse_ip, ram]
         )
     else:
         afficher_ecran(
@@ -315,6 +320,7 @@ dernier_nettoyage = utime.ticks_ms()
 while True:
     try:
         if server.receive_request():
+            print("REQ", server.path)
             traiter_requete()
             server.closeClient(True)
             gc.collect()
@@ -333,6 +339,14 @@ while True:
 
     except Exception as e:
         afficher_erreur(e)
+        try:
+            afficher_ecran(
+                "ERREUR",
+                [repr(e)[:26], str(e)[:26], server.path[:24]]
+            )
+        except Exception:
+            pass
         server.closeClient(True)
         gc.collect()
-        utime.sleep_ms(200)
+        utime.sleep_ms(2000)
+        reinitialiser_affichage()
