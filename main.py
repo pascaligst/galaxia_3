@@ -7,7 +7,7 @@
 #   student.html (/), teacher.html (/prof), wifi.html (/wifi)
 #
 # Wi-Fi : fichier wifi.json, sinon point d'acces
-# "GALAXIA-Config" (12345678) avec page de configuration /wifi.
+# "GALAXIA-Config" (reseau ouvert) avec page de configuration /wifi.
 # API JSON : /api/claim, /api/state, /api/set, /api/leave,
 # /api/eleve/<action>, /api/teacher (code professeur 2468).
 # ============================================================
@@ -56,7 +56,6 @@ except Exception:
 gc.collect()
 
 SSID_AP = "GALAXIA-Config"
-PASSWORD_AP = "12345678"
 PORT = 80
 FICHIER_WIFI = "wifi.json"
 FICHIER_HTML_ELEVE = "student.html"
@@ -174,24 +173,10 @@ def demarrer_point_acces():
             utime.sleep_ms(200)
         except Exception:
             pass
-        configure = False
-        securite = getattr(network, "AUTH_WPA2_PSK", 3)
-        for reglages in (
-            {"essid": SSID_AP, "password": PASSWORD_AP, "authmode": securite},
-            {"essid": SSID_AP, "password": PASSWORD_AP, "security": securite},
-            {"essid": SSID_AP, "password": PASSWORD_AP},
-        ):
-            try:
-                ap.config(**reglages)
-                configure = True
-                break
-            except Exception:
-                pass
-        if not configure:
-            try:
-                ap.config(essid=SSID_AP)
-            except Exception:
-                pass
+        try:
+            ap.config(essid=SSID_AP)
+        except Exception:
+            pass
         ap.active(True)
         utime.sleep_ms(1000)
         try:
