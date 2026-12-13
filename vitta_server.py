@@ -122,7 +122,7 @@ class SERVER:
         self.client_ip = address[0]
 
         try:
-            client.settimeout(1.0)
+            client.settimeout(0.5)
 
             data = bytearray()
             while b"\r\n\r\n" not in data:
@@ -220,6 +220,12 @@ class SERVER:
 
     def send_json(self, donnees, status="200 OK"):
         try:
+            if isinstance(donnees, str):
+                return self.send_response(
+                    donnees,
+                    "application/json; charset=utf-8",
+                    status
+                )
             return self.send_response(
                 ujson.dumps(donnees),
                 "application/json; charset=utf-8",

@@ -110,35 +110,60 @@ def nombre_leds_poste(poste):
     return compteur
 
 
-def leds_du_poste(poste):
-    poste = str(poste)
-    resultat = []
-    for i in range(NB_LED):
-        if led_lock_owner[i] == poste:
-            resultat.append({
-                "index": i + 1,
-                "r": led_r[i],
-                "g": led_g[i],
-                "b": led_b[i],
-                "on": led_on[i] == 1
-            })
-    return resultat
+def json_booleen(valeur):
+    return "true" if valeur else "false"
 
 
-def etat_leds_json(seulement_reservees=False):
-    resultat = []
+def json_chaine(texte):
+    return '"' + texte.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def etat_leds_json_str(seulement_reservees=False):
+    parties = []
     for i in range(NB_LED):
         if seulement_reservees and led_lock_owner[i] is None:
             continue
-        resultat.append({
-            "index": i + 1,
-            "owner": led_lock_owner[i],
-            "r": led_r[i],
-            "g": led_g[i],
-            "b": led_b[i],
-            "on": led_on[i] == 1
-        })
-    return resultat
+        owner = led_lock_owner[i]
+        parties.append(
+            '{"index":' + str(i + 1) +
+            ',"owner":' + ("null" if owner is None else json_chaine(str(owner))) +
+            ',"r":' + str(led_r[i]) +
+            ',"g":' + str(led_g[i]) +
+            ',"b":' + str(led_b[i]) +
+            ',"on":' + json_booleen(led_on[i] == 1) + '}'
+        )
+    return "[" + ",".join(parties) + "]"
+
+
+def reponse_state_eleve(poste):
+    return (
+        '{"ok":true,"leds":' + etat_leds_json_str() +
+        ',"owned_count":' + str(nombre_leds_poste(poste)) +
+        ',"locked":' + json_booleen(students_locked) +
+        ',"global_enabled":' + json_booleen(global_enabled) +
+        ',"rainbow":' + json_booleen(rainbow_mode) + '}'
+    )
+
+
+def reponse_state_prof():
+    couleurs = obtenir_couleurs()
+    parties = []
+    for c in couleurs:
+        parties.append(
+            '{"nom":' + json_chaine(c["nom"]) +
+            ',"r":' + str(c["r"]) +
+            ',"g":' + str(c["g"]) +
+            ',"b":' + str(c["b"]) + '}'
+        )
+    return (
+        '{"ok":true,"global_enabled":' + json_booleen(global_enabled) +
+        ',"locked":' + json_booleen(students_locked) +
+        ',"rainbow":' + json_booleen(rainbow_mode) +
+        ',"rainbow_colors":[' + ",".join(parties) + ']' +
+        ',"nb_clients":' + str(len(clients)) +
+        ',"nb_leds":' + str(total_leds_reservees()) +
+        ',"leds":' + etat_leds_json_str(True) + '}'
+    )
 
 
 def total_leds_reservees():
@@ -227,14 +252,7 @@ def traiter_api_eleve(action, params):
         return {"ok": False, "message": "Identifiant incorrect"}, "200 OK"
 
     if action == "state":
-        return {
-            "ok": True,
-            "leds": etat_leds_json(),
-            "owned_count": nombre_leds_poste(poste),
-            "locked": students_locked,
-            "global_enabled": global_enabled,
-            "rainbow": rainbow_mode
-        }, "200 OK"
+        return reponse_state_eleve(poste), "200 OK"
 
     if action == "set":
         if students_locked:
@@ -353,13 +371,4 @@ def traiter_api_professeur(params):
     elif action != "state":
         return {"ok": False, "message": "Action inconnue"}, "200 OK"
 
-    return {
-        "ok": True,
-        "global_enabled": global_enabled,
-        "locked": students_locked,
-        "rainbow": rainbow_mode,
-        "rainbow_colors": obtenir_couleurs(),
-        "nb_clients": len(clients),
-        "nb_leds": total_leds_reservees(),
-        "leds": etat_leds_json(True)
-    }, "200 OK"
+    return reponse_state_prof(), "200 OK"

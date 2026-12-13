@@ -13,6 +13,7 @@
 # ============================================================
 
 from thingz import *
+import sys
 import machine
 import network
 import utime
@@ -154,7 +155,11 @@ def initialiser_reseau():
     demarrer_point_acces()
 
 
+prochaine_reconnexion = 0
+
+
 def surveiller_wifi():
+    global prochaine_reconnexion
     if mode_reseau != "STA":
         return
     try:
@@ -162,11 +167,21 @@ def surveiller_wifi():
             return
     except Exception:
         pass
+    if utime.ticks_diff(utime.ticks_ms(), prochaine_reconnexion) < 10000:
+        return
+    prochaine_reconnexion = utime.ticks_ms()
     print("Wi-Fi deconnecte, reconnexion...")
     if connecter_wifi():
         server.start(sta=sta, ip="0.0.0.0", port=PORT)
     else:
         utime.sleep_ms(1000)
+
+
+def afficher_erreur(e):
+    try:
+        sys.print_exception(e)
+    except Exception:
+        print("Erreur :", e)
 
 
 def redemarrer():
@@ -317,7 +332,7 @@ while True:
         utime.sleep_ms(5)
 
     except Exception as e:
-        print("Erreur serveur :", e)
+        afficher_erreur(e)
         server.closeClient(True)
         gc.collect()
         utime.sleep_ms(200)
