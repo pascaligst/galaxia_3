@@ -170,14 +170,11 @@ class SERVER:
                 if len(data) >= self.TAILLE_REQUETE_MAX:
                     break
 
-            if not data:
+            if not data or b"\r\n\r\n" not in data:
                 self.closeClient(True)
                 return False
 
-            if b"\r\n\r\n" in data:
-                entete, corps = data.split(b"\r\n\r\n", 1)
-            else:
-                entete, corps = data, b""
+            entete, corps = data.split(b"\r\n\r\n", 1)
 
             lignes = entete.decode().split("\r\n")
             demande = lignes[0].split(" ")
@@ -252,6 +249,7 @@ class SERVER:
         if self.client is None:
             return False
         try:
+            self.client.settimeout(3.0)
             if isinstance(contenu, str):
                 body = contenu.encode("utf-8")
             else:
@@ -305,6 +303,11 @@ class SERVER:
             taille = os.stat(chemin)[6]
         except Exception:
             return False
+
+        try:
+            self.client.settimeout(3.0)
+        except Exception:
+            pass
 
         try:
             entete = (

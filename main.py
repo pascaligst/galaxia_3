@@ -45,6 +45,25 @@ sta = None
 adresse_ip = "192.168.4.1"
 mode_reseau = "AP"
 
+demarrage = utime.ticks_ms()
+
+
+def compter_demarrage():
+    try:
+        with open("compteur_boot.txt", "r") as fichier:
+            n = int(fichier.read() or "0") + 1
+    except Exception:
+        n = 1
+    try:
+        with open("compteur_boot.txt", "w") as fichier:
+            fichier.write(str(n))
+    except Exception:
+        pass
+    return n
+
+
+nombre_demarrages = compter_demarrage()
+
 server = SERVER()
 
 
@@ -215,24 +234,25 @@ def afficher_ecran(titre, lignes):
 
 
 def afficher_etat():
-    ram = ""
     try:
-        ram = "RAM : " + str(gc.mem_free())
+        ram = str(gc.mem_free() // 1024) + "K"
     except Exception:
-        pass
+        ram = "?"
+    t = utime.ticks_diff(utime.ticks_ms(), demarrage) // 5000 * 5
+    etat = "RAM:" + ram + " T:" + str(t) + "s BOOT:" + str(nombre_demarrages)
     if mode_reseau == "STA":
         afficher_ecran(
             "GALAXIA",
-            ["Eleve : /", "Prof : /prof", "IP : " + adresse_ip, ram]
+            ["Eleve / - Prof /prof", "IP : " + adresse_ip, etat]
         )
     else:
         afficher_ecran(
             "MODE AP",
             [
                 "SSID : " + SSID_AP,
-                "Pass : " + PASSWORD_AP,
                 adresse_ip,
-                "Config : /wifi"
+                "Config : /wifi",
+                etat
             ]
         )
 
@@ -327,7 +347,7 @@ while True:
 
         surveiller_wifi()
 
-        if utime.ticks_diff(utime.ticks_ms(), derniere_maj_ecran) > 500:
+        if utime.ticks_diff(utime.ticks_ms(), derniere_maj_ecran) > 1000:
             afficher_etat()
             derniere_maj_ecran = utime.ticks_ms()
 
